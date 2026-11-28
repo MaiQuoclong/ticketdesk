@@ -17,7 +17,7 @@ env:
   UV_VERSION: "0.13.0"
   PYTHON_VERSION: "3.12"
   DJANGO_SETTINGS_MODULE: config.settings.test
-  DJANGO_SECRET_KEY: ci-only-not-a-real-secret
+  DJANGO_SECRET_KEY: ci-only-not-a-real-secret-used-for-tests-and-jwt-signing
 
 jobs:
   lint:

@@ -139,6 +139,7 @@ docker compose up -d --no-build
 | Dùng `${DJANGO_SECRET_KEY:?}` trong compose làm hỏng cả lệnh `docker compose up -d db redis mailpit` khi chưa có `.env` | Compose kiểm tra biến bắt buộc cho toàn file | Đổi sang `${DJANGO_SECRET_KEY:-}`; Django prod vẫn dừng nếu khoá rỗng |
 | WhiteNoise cảnh báo thiếu thư mục `staticfiles/` khi chạy dev và test | Middleware đặt ở settings chung | Chỉ chèn middleware ở `config.settings.prod` |
 | `beat` bị đánh dấu unhealthy | Kế thừa `HEALTHCHECK` gọi `/healthz/` từ Dockerfile nhưng beat không chạy web | Tắt healthcheck cho `beat` và `migrate`, `worker` dùng `celery inspect ping` |
+| Giả lập CI có 15 cảnh báo `InsecureKeyLengthWarning` ở các test JWT | Khoá giả `DJANGO_SECRET_KEY` trong `ci.yml` chỉ dài 25 byte, SimpleJWT dùng nó để ký HS256 (khuyến nghị tối thiểu 32 byte) | Đổi khoá giả trong CI thành chuỗi 56 ký tự |
 | Gửi Gmail lỗi `SMTPServerDisconnected` | `.env` còn để `EMAIL_HOST_USER` mẫu và `DEFAULT_FROM_EMAIL` thiếu `< >` | Sửa `.env` |
 
 ## 10. Bảo vệ nhánh trên GitHub
