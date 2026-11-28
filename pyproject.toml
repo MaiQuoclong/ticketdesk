@@ -5,7 +5,7 @@ description = "Hệ thống tiếp nhận và xử lý yêu cầu hỗ trợ n�
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "celery>=5.7.0",
+    "celery[redis]>=5.7.0",
     "django>=5.1,<6.0",
     "django-environ>=0.11.2",
     "django-filter>=26.2",
@@ -13,9 +13,12 @@ dependencies = [
     "djangorestframework>=3.18.3",
     "djangorestframework-simplejwt>=5.5.1",
     "drf-spectacular>=0.30.0",
+    "gunicorn>=27.0.1",
     "openpyxl>=3.1.5",
     "psycopg[binary]>=3.3.8",
     "redis>=8.2.0",
+    "tzdata>=2026.6",
+    "whitenoise>=6.12.0",
 ]
 
 [dependency-groups]

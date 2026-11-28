@@ -2,6 +2,7 @@
 
 TicketDesk là một ứng dụng web giúp nhân viên trong công ty gửi yêu cầu hỗ trợ IT (máy hỏng, mất mạng, cần cấp quyền...) và giúp bộ phận IT theo dõi, phân công, xử lý các yêu cầu đó ở một nơi, thay cho email và tin nhắn rời rạc.
 
+[![CI](https://github.com/MaiQuoclong/ticketdesk/actions/workflows/ci.yml/badge.svg)](https://github.com/MaiQuoclong/ticketdesk/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)
 ![Django](https://img.shields.io/badge/Django-5.2-092E20?logo=django&logoColor=white)
 ![DRF](https://img.shields.io/badge/Django_REST_Framework-API-A30000)
@@ -43,11 +44,12 @@ Dự án cá nhân trong chương trình thực tập Full-stack Python/Django t
 
 | | |
 |---|---|
-| Kiểm thử tự động | 339 test, tất cả đều đạt |
+| Kiểm thử tự động | 349 test, tất cả đều đạt |
 | Độ phủ mã (coverage) | 98% |
 | REST API | 32 thao tác trên 21 đường dẫn (`/api/v1/`) |
 | Dữ liệu thử hiệu năng | 10.004 ticket, 15.020 bình luận; trang danh sách chạy 7 truy vấn mỗi lần tải, không tăng theo số ticket |
-| Kiểm tra chất lượng | Ruff (lint + format) và mypy chạy tự động trước mỗi commit |
+| Kiểm tra chất lượng | Ruff (lint + format) và mypy chạy trước mỗi commit; GitHub Actions chạy lint + test với PostgreSQL cho mọi pull request |
+| Đóng gói | Docker image khoảng 361 MB, tự đẩy lên GitHub Container Registry khi test đạt |
 
 ---
 
@@ -64,13 +66,26 @@ Dự án cá nhân trong chương trình thực tập Full-stack Python/Django t
 | Tài liệu API | drf-spectacular (Swagger UI), bộ request Bruno/Postman |
 | Kiểm thử, chất lượng | pytest, pytest-django, pytest-cov, factory-boy, Ruff, mypy + django-stubs, pre-commit |
 | Môi trường | uv, Docker Compose (PostgreSQL, Redis, Mailpit) |
+| Triển khai | Docker nhiều stage, gunicorn, WhiteNoise, GitHub Actions (CI), GitHub Container Registry (GHCR) |
 
-### Cài đặt và chạy
+### Chạy bằng Docker
+
+Chỉ cần Docker Desktop:
+
+```bash
+cp .env.example .env
+docker compose up -d --build                         # db, redis, mailpit, migrate, web, worker, beat
+docker compose exec web python manage.py seed_demo   # tài khoản + dữ liệu mẫu
+```
+
+Mở http://localhost:8000. Image dựng sẵn có trên GHCR (`ghcr.io/maiquoclong/ticketdesk`). Chi tiết: [docs/docker_cicd_week10.md](docs/docker_cicd_week10.md).
+
+### Cài đặt và chạy để phát triển
 
 Cần có: Python 3.12+, [uv](https://docs.astral.sh/uv/), Docker Desktop.
 
 ```bash
-docker compose up -d --wait            # PostgreSQL, Redis, Mailpit
+docker compose up -d --wait db redis mailpit   # chỉ dịch vụ phụ trợ
 cp .env.example .env
 uv sync
 uv run python manage.py migrate
@@ -114,7 +129,7 @@ uv run ruff format --check .
 uv run mypy .
 ```
 
-Hook pre-commit chạy Ruff và mypy trước mỗi commit (`uv run pre-commit install`).
+Hook pre-commit chạy Ruff và mypy trước mỗi commit (`uv run pre-commit install`). GitHub Actions chạy lại các bước này cùng test trên PostgreSQL cho mỗi pull request.
 
 ### Cấu trúc thư mục
 
@@ -127,7 +142,9 @@ ticketdesk/
 ├── config/           # settings (base/dev/test/prod), urls, celery, logging
 ├── templates/        # base, partials, màn hình tickets
 ├── static/           # css/style.css, js/ (đính kèm, dashboard, xuất Excel)
-├── docs/             # tài liệu thiết kế và báo cáo từng tuần
+├── docs/             # tài liệu thiết kế và báo cáo từng tuần, adr/
+├── .github/workflows/ci.yml   # CI: lint, test, build + đẩy image GHCR
+├── Dockerfile        # image nhiều stage (uv, gunicorn, user thường)
 ├── docker-compose.yml
 └── sales.py          # bài tập CLI tuần 1 (test ở tests/test_sales.py)
 ```
@@ -137,10 +154,11 @@ ticketdesk/
 | Tài liệu | Nội dung |
 |---|---|
 | [requirements_v1.md](docs/requirements_v1.md) | User story và tiêu chí nghiệm thu |
-| [erd_v1.dbml](docs/erd_v1.dbml), [adr/](docs/adr/) | Thiết kế cơ sở dữ liệu, quyết định kiến trúc |
+| [erd_v1.dbml](docs/erd_v1.dbml), [adr/](docs/adr/) | Thiết kế cơ sở dữ liệu, 7 quyết định kiến trúc (ADR-001 đến ADR-007) |
 | [wireframes.md](docs/wireframes.md) | Wireframe 5 màn hình |
 | [api_spec.md](docs/api_spec.md), [api_collection/](docs/api_collection/) | Đặc tả API, bộ request Bruno/Postman |
 | [perf_week5.md](docs/perf_week5.md) | Tối ưu truy vấn, số liệu trước/sau |
 | [test_week7.md](docs/test_week7.md) | Chiến lược kiểm thử, coverage |
 | [background_tasks_week8.md](docs/background_tasks_week8.md) | Celery, email, nhắc SLA, xuất Excel, cache, logging, webhook |
 | [frontend_week9.md](docs/frontend_week9.md) | Giao diện, HTMX, kiểm tra responsive |
+| [docker_cicd_week10.md](docs/docker_cicd_week10.md) | Docker, Docker Compose, biến môi trường, CI/CD, GHCR |
