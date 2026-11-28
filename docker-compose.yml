@@ -24,6 +24,7 @@ x-app: &app
     DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-TicketDesk <no-reply@ticketdesk.local>}
     WEBHOOK_URL: ${WEBHOOK_URL:-}
     WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+    WEBHOOK_TIMEOUT: ${WEBHOOK_TIMEOUT:-5}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
     LOG_FORMAT: ${LOG_FORMAT:-keyvalue}
   volumes:
