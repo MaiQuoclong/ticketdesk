@@ -1,3 +1,34 @@
+x-app: &app
+  image: ${APP_IMAGE:-ticketdesk:local}
+  build: .
+  restart: unless-stopped
+  environment:
+    DJANGO_SETTINGS_MODULE: config.settings.prod
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-}
+    ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+    CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
+    SECURE_SSL_REDIRECT: ${SECURE_SSL_REDIRECT:-False}
+    SECURE_HSTS_SECONDS: ${SECURE_HSTS_SECONDS:-0}
+    SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-False}
+    CSRF_COOKIE_SECURE: ${CSRF_COOKIE_SECURE:-False}
+    DATABASE_URL: postgres://ticketdesk:${DB_PASSWORD:-ticketdesk}@db:5432/ticketdesk
+    REDIS_URL: redis://redis:6379/0
+    CACHE_URL: redis://redis:6379/1
+    CELERY_BROKER_URL: redis://redis:6379/0
+    CELERY_RESULT_BACKEND: redis://redis:6379/0
+    EMAIL_HOST: ${COMPOSE_EMAIL_HOST:-mailpit}
+    EMAIL_PORT: ${COMPOSE_EMAIL_PORT:-1025}
+    EMAIL_USE_TLS: ${EMAIL_USE_TLS:-False}
+    EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+    EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+    DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-TicketDesk <no-reply@ticketdesk.local>}
+    WEBHOOK_URL: ${WEBHOOK_URL:-}
+    WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    LOG_FORMAT: ${LOG_FORMAT:-keyvalue}
+  volumes:
+    - media:/app/media
+
 services:
   db:
     image: postgres:16-alpine
@@ -5,7 +36,7 @@ services:
     environment:
       POSTGRES_DB: ticketdesk
       POSTGRES_USER: ticketdesk
-      POSTGRES_PASSWORD: ticketdesk
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-ticketdesk}
     ports:
       - "5432:5432"
     volumes:
@@ -36,6 +67,66 @@ services:
       - "1025:1025"
       - "8025:8025"
 
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    ports:
+      - "${WEB_PORT:-8000}:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz/', timeout=4).status == 200 else 1)"
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "config", "worker", "-l", "info"]
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A config inspect ping -d celery@$$HOSTNAME --timeout 5"]
+      interval: 30s
+      timeout: 15s
+      start_period: 30s
+      retries: 3
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  beat:
+    <<: *app
+    command: ["celery", "-A", "config", "beat", "-l", "info", "--schedule", "/tmp/celerybeat-schedule"]
+    volumes: []
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
 volumes:
   pgdata:
   redisdata:
+  media:
