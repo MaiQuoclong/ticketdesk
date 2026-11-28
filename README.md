@@ -2,6 +2,7 @@
 
 TicketDesk là một ứng dụng web giúp nhân viên trong công ty gửi yêu cầu hỗ trợ IT (máy hỏng, mất mạng, cần cấp quyền...) và giúp bộ phận IT theo dõi, phân công, xử lý các yêu cầu đó ở một nơi, thay cho email và tin nhắn rời rạc.
 
+[![CI](https://github.com/MaiQuoclong/ticketdesk/actions/workflows/ci.yml/badge.svg)](https://github.com/MaiQuoclong/ticketdesk/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)
 ![Django](https://img.shields.io/badge/Django-5.2-092E20?logo=django&logoColor=white)
 ![DRF](https://img.shields.io/badge/Django_REST_Framework-API-A30000)
