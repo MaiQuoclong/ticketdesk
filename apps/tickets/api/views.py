@@ -57,6 +57,7 @@ from .serializers import (
 logger = logging.getLogger(__name__)
 
 XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+SLA_MAX_HOURS = 24 * 366
 EXPORT_STATES = {
     "PENDING": "pending",
     "RECEIVED": "pending",
@@ -281,6 +282,16 @@ class AttachmentViewSet(
             qs = qs.filter(ticket__created_by=user)
         return qs
 
+    def destroy(self, request: Request, *args, **kwargs) -> Response:
+        instance = self.get_object()
+        if instance.ticket.status == Ticket.Status.CLOSED:
+            return Response(
+                {"detail": "Ticket đã đóng, không thể xóa tệp đính kèm.", "code": "ticket_closed"},
+                status=status.HTTP_409_CONFLICT,
+            )
+        self.perform_destroy(instance)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 class DashboardSummaryAPIView(APIView):
     """Thống kê tổng hợp ticket theo trạng thái, ưu tiên, danh mục và hiệu suất agent."""
@@ -301,9 +312,9 @@ class DashboardSlaOverdueAPIView(generics.ListAPIView):
 
     def get_queryset(self):
         hours_str = str(self.request.GET.get("hours", "24"))
-        hours = (
-            int(hours_str) if hours_str.isdigit() and int(hours_str) > 0 else selectors.SLA_HOURS
-        )
+        hours = selectors.SLA_HOURS
+        if hours_str.isdigit() and 0 < int(hours_str) <= SLA_MAX_HOURS:
+            hours = int(hours_str)
         comment_count = (
             Comment.objects.filter(ticket=OuterRef("pk"))
             .order_by()

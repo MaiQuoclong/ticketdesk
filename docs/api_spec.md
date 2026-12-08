@@ -15,7 +15,7 @@
 | Method | Endpoint | Mô tả chức năng | Status Code |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/categories/` | Lấy danh sách tất cả các danh mục sự cố | `200`, `401` |
-| `POST` | `/api/v1/categories/` | Tạo danh mục sự cố mới | `201`, `400`, `403` |
+| `POST` | `/api/v1/categories/` | Tạo danh mục sự cố mới (trùng tên, kể cả khác hoa/thường, trả `400`) | `201`, `400`, `403` |
 | `PUT` / `PATCH` | `/api/v1/categories/{id}/` | Sửa thông tin danh mục | `200`, `400`, `403`, `404` |
 | `DELETE` | `/api/v1/categories/{id}/` | Xóa danh mục (chỉ xóa khi không có ticket nào ràng buộc) | `204`, `403`, `404`, `409` |
 
@@ -38,14 +38,14 @@
 | `POST` | `/api/v1/tickets/{id}/comments/` | Thêm bình luận; `Agent`/`Manager` có thể đánh dấu `is_internal` | `201`, `400`, `403`, `404`, `409` |
 | `GET` | `/api/v1/tickets/{id}/attachments/` | Danh sách tệp đính kèm của ticket | `200`, `403`, `404` |
 | `POST` | `/api/v1/tickets/{id}/attachments/` | Tải tệp lên (tối đa 5MB; `.png`, `.jpg`, `.pdf`, `.docx`) | `201`, `400`, `403`, `413` |
-| `DELETE` | `/api/v1/attachments/{id}/` | Xóa tệp đính kèm (người tải lên hoặc `Manager`) | `204`, `403`, `404` |
+| `DELETE` | `/api/v1/attachments/{id}/` | Xóa tệp đính kèm (người tải lên hoặc `Manager`; ticket đã đóng trả `409`) | `204`, `403`, `404`, `409` |
 | `GET` | `/api/v1/tickets/{id}/history/` | Xem lịch sử thay đổi của ticket (chỉ đọc) | `200`, `403`, `404` |
 
 ### 1.5 Nhóm Thống kê, Báo cáo và Tài liệu API
 | Method | Endpoint | Mô tả chức năng | Status Code |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/dashboard/summary/` | Thống kê ticket theo trạng thái, theo người xử lý và thời gian xử lý trung bình (`Manager`) | `200`, `401`, `403` |
-| `GET` | `/api/v1/dashboard/sla-overdue/` | Danh sách ticket quá SLA 24 giờ chưa `RESOLVED` | `200`, `401`, `403` |
+| `GET` | `/api/v1/dashboard/sla-overdue/` | Danh sách ticket quá SLA 24 giờ chưa `RESOLVED` (tham số `hours` từ 1 đến 8784, sai thì dùng 24) | `200`, `401`, `403` |
 | `POST` | `/api/v1/reports/export/` | Tạo tác vụ Celery xuất Excel theo khoảng thời gian, trả về `task_id` | `202`, `400`, `403` |
 | `GET` | `/api/v1/reports/{task_id}/` | Kiểm tra trạng thái tác vụ và lấy liên kết tải tệp `.xlsx` | `200`, `404` |
 | `GET` | `/api/docs/` | Tài liệu Swagger UI sinh tự động từ OpenAPI schema | `200` |

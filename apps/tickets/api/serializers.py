@@ -16,6 +16,11 @@ class CategorySerializer(serializers.ModelSerializer):
         cleaned = value.strip()
         if not cleaned:
             raise serializers.ValidationError("Tên danh mục không được để trống.")
+        duplicates = Category.objects.filter(name__iexact=cleaned)
+        if self.instance is not None:
+            duplicates = duplicates.exclude(pk=self.instance.pk)
+        if duplicates.exists():
+            raise serializers.ValidationError(f"Danh mục '{cleaned}' đã tồn tại.")
         return cleaned
 
 
