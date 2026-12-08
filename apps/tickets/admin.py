@@ -29,6 +29,24 @@ class CommentInline(UserChoicesMixin, TabularInline):
     fields = ["author", "content", "is_internal", "created_at"]
     readonly_fields = ["created_at"]
 
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "author" and not request.user.is_superuser:
+            kwargs["queryset"] = User.objects.filter(pk=request.user.pk)
+            return super(UserChoicesMixin, self).formfield_for_foreignkey(
+                db_field, request, **kwargs
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        if not request.user.is_superuser:
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        if not request.user.is_superuser:
+            return False
+        return super().has_delete_permission(request, obj)
+
 
 @admin.register(Ticket)
 class TicketAdmin(UserChoicesMixin, ModelAdmin):
@@ -49,6 +67,34 @@ class TicketAdmin(UserChoicesMixin, ModelAdmin):
     list_filter_submit = True
     inlines = [CommentInline]
 
+    def get_readonly_fields(self, request, obj=None):
+        readonly = list(super().get_readonly_fields(request, obj))
+        if obj is not None and not request.user.is_superuser:
+            if "created_by" not in readonly:
+                readonly.append("created_by")
+        return readonly
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        if obj is not None and obj.status == Ticket.Status.CLOSED and not request.user.is_superuser:
+            return False
+        return super().has_change_permission(request, obj)
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        if not request.user.is_superuser:
+            actions.pop("delete_selected", None)
+        return actions
+
+    def delete_queryset(self, request, queryset) -> None:
+        if not request.user.is_superuser:
+            queryset = queryset.exclude(status=Ticket.Status.CLOSED)
+        super().delete_queryset(request, queryset)
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        if obj is not None and obj.status == Ticket.Status.CLOSED and not request.user.is_superuser:
+            return False
+        return super().has_delete_permission(request, obj)
+
 
 @admin.register(Comment)
 class CommentAdmin(UserChoicesMixin, ModelAdmin):
@@ -57,6 +103,24 @@ class CommentAdmin(UserChoicesMixin, ModelAdmin):
     search_fields = ["content"]
     list_select_related = ["ticket", "author"]
     autocomplete_fields = ["ticket"]
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "author" and not request.user.is_superuser:
+            kwargs["queryset"] = User.objects.filter(pk=request.user.pk)
+            return super(UserChoicesMixin, self).formfield_for_foreignkey(
+                db_field, request, **kwargs
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        if not request.user.is_superuser:
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        if not request.user.is_superuser:
+            return False
+        return super().has_delete_permission(request, obj)
 
 
 @admin.register(Attachment)

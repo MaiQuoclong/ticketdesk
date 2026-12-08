@@ -65,8 +65,8 @@ def assign_ticket(*, ticket: Ticket, agent: User, actor: User) -> Ticket:
     original, ticket = ticket, _lock(ticket)
     if ticket.status == Ticket.Status.CLOSED:
         raise TicketClosedError("Ticket đã đóng, không thể gán người xử lý.")
-    if agent.role != User.Role.AGENT:
-        raise TicketServiceError("Người được gán phải có vai trò Nhân viên hỗ trợ.")
+    if agent.role != User.Role.AGENT or not agent.is_active:
+        raise TicketServiceError("Người được gán phải là Nhân viên hỗ trợ đang hoạt động.")
 
     old_assignee = ticket.assignee.username if ticket.assignee else "Chưa gán"
     old_status_value = ticket.status
@@ -143,7 +143,7 @@ def add_comment(
     if ticket.status == Ticket.Status.CLOSED:
         raise TicketClosedError("Ticket đã đóng, không thể thêm bình luận mới.")
 
-    internal_flag = is_internal if author.role in (User.Role.AGENT, User.Role.MANAGER) else False
+    internal_flag = is_internal if (author.role == User.Role.AGENT or author.is_manager) else False
     comment = Comment.objects.create(
         ticket=ticket,
         author=author,

@@ -79,7 +79,7 @@ class IsOwnerOrManager(BasePermission):
 
 
 class IsUploaderOrManager(BasePermission):
-    """Chỉ người tải tệp lên hoặc Quản lý mới được xóa tệp đính kèm."""
+    """Cho phép xem nếu nhìn thấy tệp trong queryset; chỉ người tải lên hoặc Quản lý được xóa."""
 
     def has_permission(self, request: Request, view: APIView) -> bool:
         user = request.user
@@ -89,6 +89,8 @@ class IsUploaderOrManager(BasePermission):
         user = request.user
         if not isinstance(user, User):
             return False
+        if request.method in SAFE_METHODS:
+            return True
         return bool(
             user.role == User.Role.MANAGER or user.is_superuser or obj.uploaded_by_id == user.id
         )

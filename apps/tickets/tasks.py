@@ -5,6 +5,7 @@ import logging
 from datetime import date
 from smtplib import SMTPException
 from typing import Any
+from urllib import parse as urllib_parse
 from urllib import request as urllib_request
 from urllib.error import HTTPError, URLError
 from uuid import uuid4
@@ -274,6 +275,10 @@ def send_webhook(
     if not url:
         return 0
     log = {"event": "send_webhook", "webhook_event": event, "event_id": event_id}
+    parsed = urllib_parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        logger.warning("URL webhook không hợp lệ", extra={**log, "reason": "invalid_url"})
+        return 0
     key = f"tickets:webhook-sent:{event_id}"
     if cache.get(key):
         logger.info("Bỏ qua webhook đã gửi", extra={**log, "reason": "already_sent"})

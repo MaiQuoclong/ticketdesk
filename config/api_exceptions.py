@@ -11,6 +11,11 @@ from apps.tickets.services import TicketClosedError, TicketServiceError
 
 def custom_exception_handler(exc: Exception, context: dict[str, Any]) -> Response | None:
     """Chuẩn hoá phản hồi lỗi REST API theo định dạng detail và code."""
+    if isinstance(exc, ValueError) and "NUL (0x00)" in str(exc):
+        return Response(
+            {"detail": "Dữ liệu chứa ký tự không hợp lệ.", "code": "invalid_input"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
     if isinstance(exc, TicketClosedError):
         return Response(
             {"detail": str(exc), "code": "ticket_closed"},

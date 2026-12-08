@@ -8,19 +8,26 @@ from .models import RefreshToken, User
 
 @receiver(pre_save, sender=User)
 def detect_password_change(sender, instance: User, raw: bool = False, update_fields=None, **kwargs):
-    instance._password_changed = False
+    instance._should_revoke_tokens = False
     if raw or instance._state.adding:
         return
-    if update_fields is not None and "password" not in update_fields:
+    tracked = {"password", "is_active", "role"}
+    if update_fields is not None and not (tracked & set(update_fields)):
         return
-    old = User.objects.filter(pk=instance.pk).values_list("password", flat=True).first()
-    instance._password_changed = old is not None and old != instance.password
+    old = User.objects.filter(pk=instance.pk).values_list("password", "is_active", "role").first()
+    if old is None:
+        return
+    old_password, old_active, old_role = old
+    password_changed = old_password != instance.password
+    deactivated = old_active and not instance.is_active
+    role_changed = old_role != instance.role
+    instance._should_revoke_tokens = password_changed or deactivated or role_changed
 
 
 @receiver(post_save, sender=User)
 def revoke_tokens_on_password_change(sender, instance: User, raw: bool = False, **kwargs):
-    """Đổi mật khẩu thì thu hồi mọi refresh token cũ, giống cách Django huỷ phiên đăng nhập web."""
-    if raw or not instance._password_changed:
+    """Đổi mật khẩu, khoá tài khoản hoặc đổi vai trò thì thu hồi toàn bộ refresh token cũ."""
+    if raw or not getattr(instance, "_should_revoke_tokens", False):
         return
     RefreshToken.objects.filter(user=instance, is_revoked=False).update(is_revoked=True)
 
@@ -46,6 +53,6 @@ def ensure_manager_group(sender, using: str = "default", **kwargs):
         perms |= Permission.objects.using(using).filter(
             content_type__app_label=app_label, codename=codename
         )
-    group.permissions.add(*perms)
+    group.permissions.set(perms)
     for user in User.objects.using(using).filter(role=User.Role.MANAGER):
         user.groups.add(group)

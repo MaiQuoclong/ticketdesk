@@ -2,6 +2,10 @@
 set -euo pipefail
 
 TAG="${1:?Cách dùng: deploy.sh <tag image, ví dụ sha-abc1234>}"
+if [[ ! "$TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "Tag image không hợp lệ: $TAG" >&2
+    exit 1
+fi
 APP_DIR="${APP_DIR:-/srv/ticketdesk}"
 IMAGE_REPO="${IMAGE_REPO:-ghcr.io/maiquoclong/ticketdesk}"
 HEALTH_TRIES="${HEALTH_TRIES:-20}"

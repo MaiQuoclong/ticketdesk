@@ -190,8 +190,8 @@ jobs:
           if [ -n "$SSH_KNOWN_HOSTS" ]; then
             printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
           else
-            echo "::warning::Chưa có SSH_KNOWN_HOSTS, tạm tin khoá máy chủ lấy bằng ssh-keyscan"
-            ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+            echo "::error::Thiếu secret SSH_KNOWN_HOSTS để xác thực khoá máy chủ SSH"
+            exit 1
           fi
           printf 'Host %s\n  IdentityFile ~/.ssh/id_deploy\n  StrictHostKeyChecking yes\n' "$SSH_HOST" > ~/.ssh/config
           chmod 600 ~/.ssh/config

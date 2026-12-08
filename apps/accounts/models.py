@@ -27,7 +27,7 @@ class User(AbstractUser):
     )
 
     objects: ClassVar[TicketDeskUserManager] = TicketDeskUserManager()
-    _password_changed: bool = False
+    _should_revoke_tokens: bool = False
 
     class Meta:
         verbose_name = "Người dùng"

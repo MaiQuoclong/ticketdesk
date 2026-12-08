@@ -33,6 +33,7 @@ from apps.tickets.services import (
     snapshot_ticket,
 )
 from apps.tickets.tasks import export_tickets_report
+from apps.tickets.validators import MAX_FILES_PER_TICKET, safe_original_name
 
 from .permissions import (
     IsAgentOrManager,
@@ -105,7 +106,10 @@ class TicketViewSet(viewsets.ModelViewSet):
         qs = Ticket.objects.select_related("created_by", "assignee", "category")
         user = self.request.user
         is_customer = (
-            isinstance(user, User) and user.is_authenticated and user.role == User.Role.CUSTOMER
+            isinstance(user, User)
+            and user.is_authenticated
+            and user.role == User.Role.CUSTOMER
+            and not user.is_superuser
         )
         if is_customer:
             qs = qs.filter(created_by=cast(User, user))
@@ -122,13 +126,28 @@ class TicketViewSet(viewsets.ModelViewSet):
         serializer.save(created_by=self.request.user)
 
     def perform_update(self, serializer: BaseSerializer) -> None:
-        if serializer.instance and serializer.instance.status == Ticket.Status.CLOSED:
-            raise TicketClosedError("Ticket đã đóng, không thể chỉnh sửa.")
         instance = cast(Ticket, serializer.instance)
-        before = snapshot_ticket(instance)
         with transaction.atomic():
+            locked = (
+                Ticket.objects.select_for_update().select_related("category").get(pk=instance.pk)
+            )
+            if locked.status == Ticket.Status.CLOSED:
+                raise TicketClosedError("Ticket đã đóng, không thể chỉnh sửa.")
+            before = snapshot_ticket(locked)
             ticket = serializer.save()
             record_ticket_edit(ticket=ticket, before=before, actor=cast(User, self.request.user))
+
+    def destroy(self, request: Request, *args, **kwargs) -> Response:
+        instance = self.get_object()
+        with transaction.atomic():
+            locked = Ticket.objects.select_for_update().get(pk=instance.pk)
+            if locked.status == Ticket.Status.CLOSED:
+                return Response(
+                    {"detail": "Ticket đã đóng, không thể xóa.", "code": "ticket_closed"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            self.perform_destroy(locked)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["post"], permission_classes=[IsManager])
     def assign(self, request: Request, pk=None) -> Response:
@@ -196,7 +215,7 @@ class TicketViewSet(viewsets.ModelViewSet):
         user = cast(User, request.user)
         if request.method == "GET":
             qs = ticket.comments.select_related("author").order_by("created_at")
-            if user.role == User.Role.CUSTOMER:
+            if user.role == User.Role.CUSTOMER and not user.is_superuser:
                 qs = qs.filter(is_internal=False)
             return Response(CommentSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
@@ -242,12 +261,32 @@ class TicketViewSet(viewsets.ModelViewSet):
         serializer = AttachmentSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         uploaded_file = serializer.validated_data["file"]
-        attachment = serializer.save(
-            ticket=ticket,
-            uploaded_by=request.user,
-            original_name=uploaded_file.name,
-            size=uploaded_file.size,
-        )
+        with transaction.atomic():
+            locked = Ticket.objects.select_for_update().get(pk=ticket.pk)
+            if locked.status == Ticket.Status.CLOSED:
+                return Response(
+                    {
+                        "detail": "Ticket đã đóng, không thể tải tệp đính kèm.",
+                        "code": "ticket_closed",
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if locked.attachments.count() >= MAX_FILES_PER_TICKET:
+                return Response(
+                    {
+                        "detail": (
+                            f"Mỗi ticket chỉ được đính kèm tối đa {MAX_FILES_PER_TICKET} tệp."
+                        ),
+                        "code": "max_attachments_exceeded",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            attachment = serializer.save(
+                ticket=locked,
+                uploaded_by=request.user,
+                original_name=safe_original_name(uploaded_file.name),
+                size=uploaded_file.size,
+            )
         return Response(
             AttachmentSerializer(attachment, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
@@ -278,18 +317,28 @@ class AttachmentViewSet(
     def get_queryset(self):
         qs = Attachment.objects.select_related("ticket", "uploaded_by")
         user = self.request.user
-        if isinstance(user, User) and user.is_authenticated and user.role == User.Role.CUSTOMER:
+        if (
+            isinstance(user, User)
+            and user.is_authenticated
+            and user.role == User.Role.CUSTOMER
+            and not user.is_superuser
+        ):
             qs = qs.filter(ticket__created_by=user)
         return qs
 
     def destroy(self, request: Request, *args, **kwargs) -> Response:
         instance = self.get_object()
-        if instance.ticket.status == Ticket.Status.CLOSED:
-            return Response(
-                {"detail": "Ticket đã đóng, không thể xóa tệp đính kèm.", "code": "ticket_closed"},
-                status=status.HTTP_409_CONFLICT,
-            )
-        self.perform_destroy(instance)
+        with transaction.atomic():
+            locked = Ticket.objects.select_for_update().get(pk=instance.ticket_id)
+            if locked.status == Ticket.Status.CLOSED:
+                return Response(
+                    {
+                        "detail": "Ticket đã đóng, không thể xóa tệp đính kèm.",
+                        "code": "ticket_closed",
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            self.perform_destroy(instance)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

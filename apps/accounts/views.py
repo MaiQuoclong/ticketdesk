@@ -16,21 +16,37 @@ def login_failure_key(request) -> str:
     return f"login-fail:{BaseThrottle().get_ident(request)}"
 
 
+def login_user_failure_key(request) -> str | None:
+    username = (request.POST.get("username") or "").replace("\x00", "").strip().lower()
+    if not username:
+        return None
+    return f"login-fail-user:{username}"
+
+
+def _failure_keys(request) -> list[str]:
+    keys = [login_failure_key(request)]
+    user_key = login_user_failure_key(request)
+    if user_key:
+        keys.append(user_key)
+    return keys
+
+
 def is_login_locked(request) -> bool:
-    return cache.get(login_failure_key(request), 0) >= settings.LOGIN_FAILURE_LIMIT
+    return any(cache.get(key, 0) >= settings.LOGIN_FAILURE_LIMIT for key in _failure_keys(request))
 
 
 def record_login_failure(request) -> None:
-    key = login_failure_key(request)
-    cache.add(key, 0, settings.LOGIN_FAILURE_WINDOW)
-    try:
-        cache.incr(key)
-    except ValueError:
-        cache.set(key, 1, settings.LOGIN_FAILURE_WINDOW)
+    for key in _failure_keys(request):
+        cache.add(key, 0, settings.LOGIN_FAILURE_WINDOW)
+        try:
+            cache.incr(key)
+        except ValueError:
+            cache.set(key, 1, settings.LOGIN_FAILURE_WINDOW)
 
 
 def reset_login_failures(request) -> None:
-    cache.delete(login_failure_key(request))
+    for key in _failure_keys(request):
+        cache.delete(key)
 
 
 def admin_login_view(request, extra_context=None) -> HttpResponse:
