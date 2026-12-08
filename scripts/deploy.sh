@@ -4,8 +4,8 @@ set -euo pipefail
 TAG="${1:?Cách dùng: deploy.sh <tag image, ví dụ sha-abc1234>}"
 APP_DIR="${APP_DIR:-/srv/ticketdesk}"
 IMAGE_REPO="${IMAGE_REPO:-ghcr.io/maiquoclong/ticketdesk}"
-HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8000/healthz/}"
 HEALTH_TRIES="${HEALTH_TRIES:-20}"
+BACKUP_BEFORE_MIGRATE="${BACKUP_BEFORE_MIGRATE:-1}"
 
 cd "$APP_DIR"
 
@@ -28,6 +28,9 @@ log() {
 
 [ -f .env ] || { log "Thiếu $APP_DIR/.env"; exit 1; }
 
+web_port="$(grep '^WEB_PORT=' .env | cut -d= -f2- || true)"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:${web_port:-8000}/healthz/}"
+
 previous="$(grep '^APP_IMAGE=' .env | cut -d= -f2- || true)"
 image="${IMAGE_REPO}:${TAG}"
 log "Deploy $image (bản đang chạy: ${previous:-chưa có})"
@@ -38,6 +41,12 @@ log "Tải image"
 if ! docker pull "$image"; then
     docker image inspect "$image" > /dev/null || { log "Không tải được $image"; exit 1; }
     log "Không pull được, dùng image $image có sẵn trên máy"
+fi
+
+db_running="$(compose ps -q --status running db 2> /dev/null || true)"
+if [ "$BACKUP_BEFORE_MIGRATE" = "1" ] && [ -n "$previous" ] && [ -n "$db_running" ]; then
+    log "Sao lưu trước khi migration"
+    bash "$APP_DIR/scripts/backup.sh"
 fi
 
 log "Chạy migration"
@@ -60,7 +69,11 @@ for i in $(seq 1 "$HEALTH_TRIES"); do
 done
 
 log "Health check FAIL: $HEALTH_URL"
-log "Rollback: bash scripts/deploy.sh ${previous##*:}"
+if [ -n "$previous" ]; then
+    log "Rollback: bash scripts/deploy.sh ${previous##*:}"
+else
+    log "Đây là lần deploy đầu, chưa có bản cũ để rollback"
+fi
 compose ps
 compose logs --tail 50 web
 exit 1

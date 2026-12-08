@@ -165,6 +165,7 @@ jobs:
       SSH_HOST: ${{ secrets.SSH_HOST }}
       SSH_USER: ${{ secrets.SSH_USER }}
       SSH_KEY: ${{ secrets.SSH_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
       APP_DIR: /srv/ticketdesk
     steps:
       - name: Kiểm tra secret
@@ -186,16 +187,23 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::Chưa có SSH_KNOWN_HOSTS, tạm tin khoá máy chủ lấy bằng ssh-keyscan"
+            ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          fi
+          printf 'Host %s\n  IdentityFile ~/.ssh/id_deploy\n  StrictHostKeyChecking yes\n' "$SSH_HOST" > ~/.ssh/config
+          chmod 600 ~/.ssh/config
 
       - name: Chép file compose và script lên VPS
         if: steps.check.outputs.ready == 'true'
         run: |
-          scp -i ~/.ssh/id_deploy docker-compose.yml docker-compose.prod.yml "$SSH_USER@$SSH_HOST:$APP_DIR/"
-          scp -i ~/.ssh/id_deploy scripts/*.sh "$SSH_USER@$SSH_HOST:$APP_DIR/scripts/"
+          scp docker-compose.yml docker-compose.prod.yml "$SSH_USER@$SSH_HOST:$APP_DIR/"
+          scp scripts/*.sh "$SSH_USER@$SSH_HOST:$APP_DIR/scripts/"
 
       - name: Chạy deploy.sh
         if: steps.check.outputs.ready == 'true'
         run: |
-          ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" \
-            "bash $APP_DIR/scripts/deploy.sh sha-${GITHUB_SHA::7}"
+          # shellcheck disable=SC2029
+          ssh "$SSH_USER@$SSH_HOST" "bash $APP_DIR/scripts/deploy.sh sha-${GITHUB_SHA::7}"

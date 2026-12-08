@@ -20,7 +20,7 @@ Người dùng ──HTTPS 443──> Nginx (host, Let's Encrypt)
 | `docker-compose.prod.yml` | Ghi đè cho production: bỏ cổng db/redis/mailpit, web chỉ nghe `127.0.0.1`, giới hạn log 10 MB × 5 file |
 | `deploy/nginx/ticketdesk.conf` | Reverse proxy, giới hạn upload 30 MB, chặn `/media/` |
 | `deploy/env.production.example` | Mẫu `.env` trên VPS (HTTPS bật, log JSON) |
-| `scripts/deploy.sh` | Deploy một tag image, migration trước, kiểm tra `/healthz/` |
+| `scripts/deploy.sh` | Deploy một tag image: sao lưu trước (khi đã có bản đang chạy), migration, khởi động lại, kiểm tra `/healthz/` |
 | `scripts/backup.sh`, `scripts/restore.sh` | Sao lưu và khôi phục CSDL + tệp đính kèm |
 | `config/sentry.py` | Bật Sentry cho Django và Celery khi có `SENTRY_DSN` |
 
@@ -91,7 +91,9 @@ chmod 600 .env
 python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 ```
 
-Trong `.env`: dán khoá vừa tạo vào `DJANGO_SECRET_KEY`, đặt `DB_PASSWORD` mạnh, thay `ticketdesk.example.com` bằng tên miền thật trong `ALLOWED_HOSTS` và `CSRF_TRUSTED_ORIGINS`, điền `SENTRY_DSN`. Giữ `localhost,127.0.0.1` trong `ALLOWED_HOSTS` vì healthcheck gọi qua địa chỉ này. Gửi email thật: đổi `COMPOSE_EMAIL_HOST`/`COMPOSE_EMAIL_PORT` và tài khoản SMTP như hướng dẫn trong `.env.example`.
+Trong `.env`: dán khoá vừa tạo vào `DJANGO_SECRET_KEY`, đặt `DB_PASSWORD` mạnh, thay `ticketdesk.example.com` bằng tên miền thật trong `ALLOWED_HOSTS` và `CSRF_TRUSTED_ORIGINS`, điền `SENTRY_DSN`. Giữ `localhost,127.0.0.1` trong `ALLOWED_HOSTS` vì healthcheck gọi qua địa chỉ này. Giữ `NUM_PROXIES=1` (đứng sau một Nginx) để giới hạn đăng nhập tính đúng IP người dùng.
+
+Email: mẫu đã để sẵn Gmail SMTP (`smtp.gmail.com:587`, TLS). Điền địa chỉ Gmail và App Password 16 ký tự (Google Account → Security → App passwords). Nếu chưa muốn gửi mail thật thì đổi lại `COMPOSE_EMAIL_HOST=mailpit`, `COMPOSE_EMAIL_PORT=1025`, `EMAIL_USE_TLS=False`; khi đó mail chỉ nằm trong Mailpit trên VPS, người dùng không nhận được.
 
 Nếu package trên GHCR để private: `docker login ghcr.io -u <tài khoản GitHub>` với Personal Access Token quyền `read:packages`. Package public thì không cần.
 
@@ -108,9 +110,10 @@ curl -I https://<tên-miền>/healthz/
 
 1. Trên máy cá nhân tạo khoá riêng cho CI: `ssh-keygen -t ed25519 -f ~/.ssh/ticketdesk_ci -N ""`, thêm nội dung `ticketdesk_ci.pub` vào `/home/deploy/.ssh/authorized_keys` trên VPS.
 2. GitHub → Settings → Secrets and variables → Actions → New repository secret, thêm 3 secret: `SSH_HOST` (IP hoặc tên miền), `SSH_USER` (`deploy`), `SSH_KEY` (toàn bộ nội dung file `ticketdesk_ci`).
-3. Merge một PR vào `main`: job `deploy` chạy sau `docker`, chép file compose + `scripts/` lên VPS rồi gọi `deploy.sh sha-<7 ký tự commit>`.
+3. Thêm secret thứ tư `SSH_KNOWN_HOSTS` để CI chỉ tin đúng khoá của VPS: trên máy cá nhân chạy `ssh-keyscan -H <IP>`, so dấu vân tay với `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` trên VPS, khớp thì dán toàn bộ output vào secret. Thiếu secret này job vẫn chạy nhưng in cảnh báo và tin khoá lấy được lúc chạy.
+4. Merge một PR vào `main`: job `deploy` chạy sau `docker`, chép file compose + `scripts/` lên VPS rồi gọi `deploy.sh sha-<7 ký tự commit>`.
 
-Job không huỷ một lần deploy đang chạy; chưa có secret thì bỏ qua kèm cảnh báo, không làm đỏ pipeline.
+Trước khi migration, `deploy.sh` tự chạy `backup.sh` nếu đã có bản đang chạy (tắt bằng `BACKUP_BEFORE_MIGRATE=0`). Job không huỷ một lần deploy đang chạy; chưa có secret thì bỏ qua kèm cảnh báo, không làm đỏ pipeline.
 
 ## 6. Giám sát
 
@@ -144,6 +147,7 @@ Khôi phục và diễn tập: xem [runbook.md](runbook.md#5-sao-lưu-và-khôi-
 | Chỉ mở 22/80/443 | `sudo ufw status`, `sudo ss -tlnp` (5432, 6379 không xuất hiện ở `0.0.0.0`) |
 | HTTPS | `curl -I http://<tên-miền>` trả 301 sang https; header `Strict-Transport-Security` có mặt |
 | Media không công khai | `curl -I https://<tên-miền>/media/attachments/` trả 404 |
+| Giới hạn đăng nhập | Gọi `POST /api/v1/auth/login/` sai 6 lần trong 1 phút, lần thứ 6 trả 429; form đăng nhập web sai 5 lần thì bị khoá 5 phút |
 
 ## 9. Đã thử trên máy
 

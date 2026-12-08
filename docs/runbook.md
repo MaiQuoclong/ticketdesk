@@ -23,7 +23,7 @@ alias dc='docker compose -f docker-compose.yml -f docker-compose.prod.yml'
 ## 2. Deploy và rollback
 
 - **Bình thường:** merge vào `main`, GitHub Actions tự deploy. Xem kết quả ở tab Actions, job “Deploy lên VPS”.
-- **Bằng tay:** `bash scripts/deploy.sh sha-abc1234`.
+- **Bằng tay:** `bash scripts/deploy.sh sha-abc1234`. Script tự sao lưu CSDL và tệp đính kèm trước khi chạy migration.
 - **Rollback:** xem các bản đã chạy trong `deploy_history.log`, chạy lại `deploy.sh` với tag trước đó. Khi health check thất bại, script in sẵn lệnh rollback.
 - **Bản đang chạy:** `grep APP_IMAGE .env` hoặc `dc ps`.
 
@@ -48,12 +48,13 @@ sudo tail -f /var/log/nginx/ticketdesk.error.log
 | 502 Bad Gateway | `dc ps web`, `curl -I http://127.0.0.1:8000/healthz/` | `dc up -d web`; web không lên thì xem log, rollback |
 | Hết ổ đĩa | `df -h`, `docker system df`, `du -sh /srv/backup` | `docker image prune -a` (xoá image không dùng), xoá bớt backup cũ đã có bản sao ở máy cá nhân |
 | Migration lỗi khi deploy | Log job deploy hoặc output `deploy.sh` | Script dừng trước khi đổi bản đang chạy nên site vẫn chạy bản cũ; sửa migration rồi deploy lại |
-| Email không gửi | `dc logs worker | grep notify` | Kiểm tra cấu hình SMTP trong `.env`, `dc restart worker` |
+| Email không gửi | `dc logs worker | grep notify` | Kiểm tra cấu hình SMTP trong `.env` (`COMPOSE_EMAIL_HOST` phải là SMTP thật, không phải `mailpit`), `dc restart worker` |
+| Người dùng báo bị khoá đăng nhập | Lỗi 429 hoặc thông báo “sai quá nhiều lần” | Tự hết sau 5 phút (web) hoặc 1 phút (API). Mở ngay: `dc exec web python manage.py shell -c "from django.core.cache import cache; cache.clear()"` |
 | Chứng chỉ HTTPS sắp hết hạn | `sudo certbot certificates` | `sudo certbot renew` |
 
 ## 5. Sao lưu và khôi phục
 
-- **Tự động:** cron lúc 2 giờ sáng chạy `scripts/backup.sh`, lưu `ticketdesk_<ngày>.dump` (CSDL) và `media_<ngày>.tar.gz` (tệp đính kèm) ở `/srv/backup`, giữ 14 ngày. Log ở `/srv/backup/backup.log`.
+- **Tự động:** cron lúc 2 giờ sáng chạy `scripts/backup.sh`, lưu `ticketdesk_<ngày>.dump` (CSDL) và `media_<ngày>.tar.gz` (tệp đính kèm) ở `/srv/backup`, giữ 14 ngày. Log ở `/srv/backup/backup.log`. Tệp Excel xuất báo cáo được Celery beat tự xoá sau 24 giờ (3 giờ sáng), tệp đính kèm bị xoá thì tệp trên ổ đĩa cũng bị xoá theo.
 - **Bằng tay trước thao tác rủi ro:** `bash scripts/backup.sh`.
 - **Bản sao ngoài VPS:** chép về máy cá nhân bằng `scp` ít nhất mỗi tuần một lần và trước mỗi lần diễn tập.
 - **Khôi phục:**
