@@ -2,6 +2,8 @@
 
 TicketDesk là một ứng dụng web giúp nhân viên trong công ty gửi yêu cầu hỗ trợ IT (máy hỏng, mất mạng, cần cấp quyền...) và giúp bộ phận IT theo dõi, phân công, xử lý các yêu cầu đó ở một nơi, thay cho email và tin nhắn rời rạc.
 
+**Bản đang chạy:** https://<tên-miền> (cập nhật sau khi deploy tuần 11)
+
 [![CI](https://github.com/MaiQuoclong/ticketdesk/actions/workflows/ci.yml/badge.svg)](https://github.com/MaiQuoclong/ticketdesk/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)
 ![Django](https://img.shields.io/badge/Django-5.2-092E20?logo=django&logoColor=white)
@@ -66,7 +68,8 @@ Dự án cá nhân trong chương trình thực tập Full-stack Python/Django t
 | Tài liệu API | drf-spectacular (Swagger UI), bộ request Bruno/Postman |
 | Kiểm thử, chất lượng | pytest, pytest-django, pytest-cov, factory-boy, Ruff, mypy + django-stubs, pre-commit |
 | Môi trường | uv, Docker Compose (PostgreSQL, Redis, Mailpit) |
-| Triển khai | Docker nhiều stage, gunicorn, WhiteNoise, GitHub Actions (CI), GitHub Container Registry (GHCR) |
+| Triển khai | Docker nhiều stage, gunicorn, WhiteNoise, GitHub Actions (CI + tự deploy), GitHub Container Registry (GHCR), VPS Ubuntu + Nginx + Let's Encrypt |
+| Vận hành | Sentry (lỗi), UptimeRobot (health check), sao lưu PostgreSQL hằng ngày |
 
 ### Chạy bằng Docker
 
@@ -143,9 +146,12 @@ ticketdesk/
 ├── templates/        # base, partials, màn hình tickets
 ├── static/           # css/style.css, js/ (đính kèm, dashboard, xuất Excel)
 ├── docs/             # tài liệu thiết kế và báo cáo từng tuần, adr/
-├── .github/workflows/ci.yml   # CI: lint, test, build + đẩy image GHCR
+├── .github/workflows/ci.yml   # CI: lint, test, build + đẩy image GHCR, deploy khi merge main
+├── deploy/           # cấu hình Nginx, mẫu .env production
+├── scripts/          # deploy.sh, backup.sh, restore.sh
 ├── Dockerfile        # image nhiều stage (uv, gunicorn, user thường)
 ├── docker-compose.yml
+├── docker-compose.prod.yml   # ghi đè cho VPS: không mở cổng db/redis, web chỉ 127.0.0.1
 └── sales.py          # bài tập CLI tuần 1 (test ở tests/test_sales.py)
 ```
 
@@ -154,7 +160,7 @@ ticketdesk/
 | Tài liệu | Nội dung |
 |---|---|
 | [requirements_v1.md](docs/requirements_v1.md) | User story và tiêu chí nghiệm thu |
-| [erd_v1.dbml](docs/erd_v1.dbml), [adr/](docs/adr/) | Thiết kế cơ sở dữ liệu, 7 quyết định kiến trúc (ADR-001 đến ADR-007) |
+| [erd_v1.dbml](docs/erd_v1.dbml), [adr/](docs/adr/) | Thiết kế cơ sở dữ liệu, 8 quyết định kiến trúc (ADR-001 đến ADR-008) |
 | [wireframes.md](docs/wireframes.md) | Wireframe 5 màn hình |
 | [api_spec.md](docs/api_spec.md), [api_collection/](docs/api_collection/) | Đặc tả API, bộ request Bruno/Postman |
 | [perf_week5.md](docs/perf_week5.md) | Tối ưu truy vấn, số liệu trước/sau |
@@ -162,3 +168,5 @@ ticketdesk/
 | [background_tasks_week8.md](docs/background_tasks_week8.md) | Celery, email, nhắc SLA, xuất Excel, cache, logging, webhook |
 | [frontend_week9.md](docs/frontend_week9.md) | Giao diện, HTMX, kiểm tra responsive |
 | [docker_cicd_week10.md](docs/docker_cicd_week10.md) | Docker, Docker Compose, biến môi trường, CI/CD, GHCR |
+| [deploy_week11.md](docs/deploy_week11.md) | Deploy lên VPS: bảo mật server, Nginx, HTTPS, tự deploy, Sentry, sao lưu |
+| [runbook.md](docs/runbook.md) | Vận hành: deploy, rollback, xem log, xử lý sự cố, khôi phục dữ liệu |
