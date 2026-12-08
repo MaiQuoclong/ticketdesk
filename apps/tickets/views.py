@@ -6,6 +6,8 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Count, IntegerField, OuterRef, ProtectedError, Q, Subquery
 from django.db.models.functions import Coalesce
@@ -243,6 +245,14 @@ class TicketUpdateView(LoginRequiredMixin, TicketQuerysetMixin, UpdateView):
     form_class = TicketForm
     template_name = "tickets/ticket_form.html"
 
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated:
+            ticket = self.get_object()
+            if ticket.status == Ticket.Status.CLOSED:
+                messages.error(request, "Ticket đã đóng, không thể chỉnh sửa.")
+                return redirect("tickets:detail", pk=ticket.pk)
+        return super().dispatch(request, *args, **kwargs)
+
     def get_success_url(self):
         messages.success(self.request, "Đã cập nhật thông tin ticket.")
         ticket = cast(Ticket, self.object)
@@ -394,24 +404,33 @@ def manage_users_view(request: HttpRequest) -> HttpResponse:
             elif User.objects.filter(username=username).exists():
                 messages.error(request, f"Tài khoản '{username}' đã tồn tại.")
             else:
-                User.objects.create_user(
-                    username=username,
-                    email=email,
-                    password=password,
-                    role=role if role in User.Role.values else User.Role.CUSTOMER,
-                    is_staff=(role == User.Role.MANAGER),
-                )
-                messages.success(request, f"Đã tạo tài khoản '{username}' thành công!")
+                role = role if role in User.Role.values else User.Role.CUSTOMER
+                candidate = User(username=username, email=email, role=role)
+                try:
+                    validate_password(password, user=candidate)
+                except ValidationError as exc:
+                    for error in exc.messages:
+                        messages.error(request, error)
+                else:
+                    User.objects.create_user(
+                        username=username,
+                        email=email,
+                        password=password,
+                        role=role,
+                        is_staff=(role == User.Role.MANAGER),
+                    )
+                    messages.success(request, f"Đã tạo tài khoản '{username}' thành công!")
         elif action == "update_user":
-            user_id = request.POST.get("user_id")
+            user_id = _parse_uuid(request.POST.get("user_id"))
             target = get_object_or_404(User, pk=user_id)
             new_role = request.POST.get("role")
             is_active = request.POST.get("is_active") == "on"
-            if new_role in User.Role.values:
-                target.role = new_role
             if target != request.user:
+                if new_role in User.Role.values:
+                    target.role = new_role
                 target.is_active = is_active
-            target.save(update_fields=["role", "is_active"])
+            target.is_staff = target.role == User.Role.MANAGER or target.is_superuser
+            target.save(update_fields=["role", "is_active", "is_staff"])
             messages.success(request, f"Đã cập nhật quyền cho tài khoản '{target.username}'.")
         return redirect("tickets:manage_users")
 
