@@ -35,6 +35,7 @@ from .services import (
 )
 
 OVERDUE_LIST_LIMIT = 20
+PRIORITY_VALUES = {str(value) for value in Ticket.Priority.values}
 CATEGORY_NAME_MAX = Category._meta.get_field("name").max_length or 100
 CATEGORY_NAME_TOO_LONG = f"Tên danh mục tối đa {CATEGORY_NAME_MAX} ký tự."
 USERNAME_MAX = User._meta.get_field("username").max_length or 150
@@ -103,7 +104,7 @@ class TicketListView(LoginRequiredMixin, TicketQuerysetMixin, ListView):
 
         if status in Ticket.Status.values:
             qs = qs.filter(status=status)
-        if priority and priority.isdigit():
+        if priority in PRIORITY_VALUES:
             qs = qs.filter(priority=int(priority))
         category_id = _parse_uuid(category)
         if category_id:
@@ -193,7 +194,7 @@ def _detail_context(request: HttpRequest, ticket: Ticket, comment_form=None) -> 
         "upload_form": AttachmentUploadForm(),
         "status_choices": Ticket.Status.choices,
     }
-    if user.role == User.Role.MANAGER:
+    if user.is_manager:
         ctx["agents"] = User.objects.filter(role=User.Role.AGENT, is_active=True)
     return ctx
 
@@ -326,7 +327,7 @@ def attachment_download_view(request: HttpRequest, pk) -> FileResponse:
 @require_POST
 def ticket_assign_view(request: HttpRequest, pk) -> HttpResponse:
     user = cast(User, request.user)
-    if user.role != User.Role.MANAGER:
+    if not user.is_manager:
         messages.error(request, "Chỉ Quản lý mới có quyền gán người xử lý.")
         return _ticket_action_response(request, pk)
 
@@ -406,11 +407,7 @@ def _is_valid_email(email: str) -> bool:
 
 def _check_manager(request: HttpRequest) -> bool:
     user = request.user
-    return (
-        isinstance(user, User)
-        and user.is_authenticated
-        and (user.role == User.Role.MANAGER or user.is_staff)
-    )
+    return isinstance(user, User) and user.is_authenticated and user.is_manager
 
 
 def _count_tickets_by(field: str) -> Coalesce:

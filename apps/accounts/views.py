@@ -73,6 +73,6 @@ class RoleLoginView(auth_views.LoginView):
 
     def get_default_redirect_url(self):
         user = self.request.user
-        if isinstance(user, User) and (user.role == User.Role.MANAGER or user.is_staff):
+        if isinstance(user, User) and user.is_manager:
             return reverse("tickets:manage_stats")
         return reverse("tickets:list")

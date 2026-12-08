@@ -46,7 +46,7 @@ Dự án cá nhân trong chương trình thực tập Full-stack Python/Django t
 
 | | |
 |---|---|
-| Kiểm thử tự động | 414 test, tất cả đều đạt |
+| Kiểm thử tự động | 445 test, tất cả đều đạt |
 | Độ phủ mã (coverage) | 98% |
 | REST API | 32 thao tác trên 21 đường dẫn (`/api/v1/`) |
 | Dữ liệu thử hiệu năng | 10.004 ticket, 15.020 bình luận; trang danh sách chạy 7 truy vấn mỗi lần tải, không tăng theo số ticket |

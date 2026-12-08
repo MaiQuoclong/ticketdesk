@@ -27,6 +27,7 @@ class User(AbstractUser):
     )
 
     objects: ClassVar[TicketDeskUserManager] = TicketDeskUserManager()
+    _password_changed: bool = False
 
     class Meta:
         verbose_name = "Người dùng"
@@ -34,6 +35,11 @@ class User(AbstractUser):
 
     def __str__(self) -> str:
         return f"{self.username} ({self.get_role_display()})"
+
+    @property
+    def is_manager(self) -> bool:
+        """Quản lý theo vai trò hoặc superuser; không dựa vào cờ is_staff của trang admin."""
+        return self.role == self.Role.MANAGER or self.is_superuser
 
 
 class RefreshToken(models.Model):

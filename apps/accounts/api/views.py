@@ -80,7 +80,7 @@ class AgentListAPIView(generics.ListAPIView):
         if (
             not isinstance(user, User)
             or not user.is_authenticated
-            or (user.role not in (User.Role.AGENT, User.Role.MANAGER) and not user.is_staff)
+            or (user.role != User.Role.AGENT and not user.is_manager)
         ):
             raise PermissionDenied("Chỉ nhân viên hỗ trợ hoặc quản lý mới được xem danh sách này.")
         return User.objects.filter(role=User.Role.AGENT, is_active=True).order_by("username")

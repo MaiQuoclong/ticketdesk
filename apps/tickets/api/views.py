@@ -313,7 +313,7 @@ class DashboardSlaOverdueAPIView(generics.ListAPIView):
     def get_queryset(self):
         hours_str = str(self.request.GET.get("hours", "24"))
         hours = selectors.SLA_HOURS
-        if hours_str.isdigit() and 0 < int(hours_str) <= SLA_MAX_HOURS:
+        if hours_str.isascii() and hours_str.isdigit() and 0 < int(hours_str) <= SLA_MAX_HOURS:
             hours = int(hours_str)
         comment_count = (
             Comment.objects.filter(ticket=OuterRef("pk"))

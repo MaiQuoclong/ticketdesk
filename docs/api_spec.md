@@ -6,7 +6,7 @@
 | Method | Endpoint | Mô tả chức năng | Status Code |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/v1/auth/login/` | Đăng nhập bằng username/password, tạo cặp Access Token và lưu bản ghi vào `Refreshtoken` | `200`, `400`, `401` |
-| `POST` | `/api/v1/auth/refresh/` | Gửi refresh token để cấp Access Token mới (kiểm tra `expires_at` và `is_revoked`) | `200`, `401` |
+| `POST` | `/api/v1/auth/refresh/` | Gửi refresh token để cấp Access Token mới (kiểm tra `expires_at`, `is_revoked`, tài khoản còn hoạt động; đổi mật khẩu thì mọi refresh token cũ bị thu hồi) | `200`, `401` |
 | `POST` | `/api/v1/auth/logout/` | Đăng xuất, cập nhật `is_revoked = True` cho token tương ứng | `204`, `401` |
 | `GET` | `/api/v1/accounts/me/` | Lấy thông tin cá nhân của tài khoản đang đăng nhập | `200`, `401` |
 | `GET` | `/api/v1/accounts/agents/` | Lấy danh sách nhân viên kỹ thuật phục vụ thao tác gán vé | `200`, `401`, `403` |
@@ -45,7 +45,7 @@
 | Method | Endpoint | Mô tả chức năng | Status Code |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/dashboard/summary/` | Thống kê ticket theo trạng thái, theo người xử lý và thời gian xử lý trung bình (`Manager`) | `200`, `401`, `403` |
-| `GET` | `/api/v1/dashboard/sla-overdue/` | Danh sách ticket quá SLA 24 giờ chưa `RESOLVED` (tham số `hours` từ 1 đến 8784, sai thì dùng 24) | `200`, `401`, `403` |
+| `GET` | `/api/v1/dashboard/sla-overdue/` | Danh sách ticket quá SLA 24 giờ chưa `RESOLVED` (tham số `hours` là số nguyên 1–8784 viết bằng chữ số 0–9, sai thì dùng 24) | `200`, `401`, `403` |
 | `POST` | `/api/v1/reports/export/` | Tạo tác vụ Celery xuất Excel theo khoảng thời gian, trả về `task_id` | `202`, `400`, `403` |
 | `GET` | `/api/v1/reports/{task_id}/` | Kiểm tra trạng thái tác vụ và lấy liên kết tải tệp `.xlsx` | `200`, `404` |
 | `GET` | `/api/docs/` | Tài liệu Swagger UI sinh tự động từ OpenAPI schema | `200` |
