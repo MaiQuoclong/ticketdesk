@@ -32,6 +32,20 @@ def report_path(name: str) -> Path:
     return Path(settings.MEDIA_ROOT) / REPORTS_DIR / name
 
 
+def delete_old_reports(max_age_hours: int) -> int:
+    """Xoá tệp báo cáo cũ hơn số giờ cho trước, trả về số tệp đã xoá."""
+    folder = Path(settings.MEDIA_ROOT) / REPORTS_DIR
+    if not folder.is_dir():
+        return 0
+    cutoff = timezone.now().timestamp() - max_age_hours * 3600
+    deleted = 0
+    for path in folder.glob("*.xlsx"):
+        if path.is_file() and path.stat().st_mtime < cutoff:
+            path.unlink(missing_ok=True)
+            deleted += 1
+    return deleted
+
+
 def build_tickets_report(date_from: date, date_to: date, name: str) -> tuple[Path, int]:
     """Ghi danh sách ticket trong khoảng ngày ra tệp .xlsx, trả về đường dẫn và số dòng."""
     path = report_path(name)

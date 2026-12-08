@@ -80,7 +80,12 @@ class TokenRefreshSerializer(serializers.Serializer):
             ) from exc
 
         record = RefreshToken.objects.filter(token=token_str).first()
-        if record is None or record.is_revoked or record.expires_at <= timezone.now():
+        if (
+            record is None
+            or record.is_revoked
+            or record.expires_at <= timezone.now()
+            or not record.user.is_active
+        ):
             raise AuthenticationFailed(
                 "Refresh token đã bị thu hồi hoặc hết hạn.",
                 code="token_revoked",

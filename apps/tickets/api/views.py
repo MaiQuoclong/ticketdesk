@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from celery.result import AsyncResult
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Count, IntegerField, OuterRef, ProtectedError, Subquery
 from django.db.models.functions import Coalesce
 from django.http import FileResponse, Http404
@@ -28,6 +29,8 @@ from apps.tickets.services import (
     add_comment,
     assign_ticket,
     change_ticket_status,
+    record_ticket_edit,
+    snapshot_ticket,
 )
 from apps.tickets.tasks import export_tickets_report
 
@@ -120,7 +123,11 @@ class TicketViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer: BaseSerializer) -> None:
         if serializer.instance and serializer.instance.status == Ticket.Status.CLOSED:
             raise TicketClosedError("Ticket đã đóng, không thể chỉnh sửa.")
-        serializer.save()
+        instance = cast(Ticket, serializer.instance)
+        before = snapshot_ticket(instance)
+        with transaction.atomic():
+            ticket = serializer.save()
+            record_ticket_edit(ticket=ticket, before=before, actor=cast(User, self.request.user))
 
     @action(detail=True, methods=["post"], permission_classes=[IsManager])
     def assign(self, request: Request, pk=None) -> Response:
@@ -132,6 +139,7 @@ class TicketViewSet(viewsets.ModelViewSet):
             User,
             pk=payload.validated_data["target_agent_id"],
             role=User.Role.AGENT,
+            is_active=True,
         )
         try:
             ticket = assign_ticket(ticket=ticket, agent=agent, actor=actor)

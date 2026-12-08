@@ -8,6 +8,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import Count, IntegerField, OuterRef, ProtectedError, Q, Subquery
 from django.db.models.functions import Coalesce
@@ -29,9 +30,18 @@ from .services import (
     add_comment,
     assign_ticket,
     change_ticket_status,
+    record_ticket_edit,
+    snapshot_ticket,
 )
 
 OVERDUE_LIST_LIMIT = 20
+CATEGORY_NAME_MAX = Category._meta.get_field("name").max_length or 100
+CATEGORY_NAME_TOO_LONG = f"Tên danh mục tối đa {CATEGORY_NAME_MAX} ký tự."
+USERNAME_MAX = User._meta.get_field("username").max_length or 150
+
+
+def _clean_text(value: str | None) -> str:
+    return (value or "").replace("\x00", "").strip()
 
 
 def _parse_uuid(value: str | None) -> uuid.UUID | None:
@@ -89,7 +99,7 @@ class TicketListView(LoginRequiredMixin, TicketQuerysetMixin, ListView):
         priority = self.request.GET.get("priority")
         category = self.request.GET.get("category")
         assignee = self.request.GET.get("assignee")
-        q = (self.request.GET.get("q") or "").strip()
+        q = _clean_text(self.request.GET.get("q"))
 
         if status in Ticket.Status.values:
             qs = qs.filter(status=status)
@@ -253,6 +263,15 @@ class TicketUpdateView(LoginRequiredMixin, TicketQuerysetMixin, UpdateView):
                 return redirect("tickets:detail", pk=ticket.pk)
         return super().dispatch(request, *args, **kwargs)
 
+    def form_valid(self, form):
+        before = snapshot_ticket(Ticket.objects.select_related("category").get(pk=form.instance.pk))
+        with transaction.atomic():
+            response = super().form_valid(form)
+            record_ticket_edit(
+                ticket=form.instance, before=before, actor=cast(User, self.request.user)
+            )
+        return response
+
     def get_success_url(self):
         messages.success(self.request, "Đã cập nhật thông tin ticket.")
         ticket = cast(Ticket, self.object)
@@ -313,7 +332,8 @@ def ticket_assign_view(request: HttpRequest, pk) -> HttpResponse:
 
     ticket = _get_accessible_ticket(request, pk)
     agent_id = _parse_uuid(request.POST.get("agent_id"))
-    agent = User.objects.filter(pk=agent_id, role=User.Role.AGENT).first() if agent_id else None
+    agents = User.objects.filter(role=User.Role.AGENT, is_active=True)
+    agent = agents.filter(pk=agent_id).first() if agent_id else None
     if agent is None:
         messages.error(request, "Vui lòng chọn một nhân viên hỗ trợ hợp lệ.")
         return _ticket_action_response(request, pk)
@@ -366,6 +386,24 @@ def ticket_comment_view(request: HttpRequest, pk) -> HttpResponse:
     return _ticket_action_response(request, pk)
 
 
+def _username_error(username: str) -> str | None:
+    if len(username) > USERNAME_MAX:
+        return f"Tên đăng nhập tối đa {USERNAME_MAX} ký tự."
+    try:
+        User.username_validator(username)
+    except ValidationError:
+        return "Tên đăng nhập chỉ gồm chữ, số và các ký tự @ . + - _ (không có khoảng trắng)."
+    return None
+
+
+def _is_valid_email(email: str) -> bool:
+    try:
+        validate_email(email)
+    except ValidationError:
+        return False
+    return True
+
+
 def _check_manager(request: HttpRequest) -> bool:
     user = request.user
     return (
@@ -395,13 +433,18 @@ def manage_users_view(request: HttpRequest) -> HttpResponse:
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "create_user":
-            username = (request.POST.get("username") or "").strip()
-            email = (request.POST.get("email") or "").strip()
+            username = _clean_text(request.POST.get("username"))
+            email = _clean_text(request.POST.get("email"))
             password = request.POST.get("password") or ""
             role = request.POST.get("role") or User.Role.CUSTOMER
+            username_error = _username_error(username)
             if not username or not password:
                 messages.error(request, "Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.")
-            elif User.objects.filter(username=username).exists():
+            elif username_error:
+                messages.error(request, username_error)
+            elif email and not _is_valid_email(email):
+                messages.error(request, f"Email '{email}' không hợp lệ.")
+            elif User.objects.filter(username__iexact=username).exists():
                 messages.error(request, f"Tài khoản '{username}' đã tồn tại.")
             else:
                 role = role if role in User.Role.values else User.Role.CUSTOMER
@@ -423,6 +466,13 @@ def manage_users_view(request: HttpRequest) -> HttpResponse:
         elif action == "update_user":
             user_id = _parse_uuid(request.POST.get("user_id"))
             target = get_object_or_404(User, pk=user_id)
+            actor = cast(User, request.user)
+            if target.is_superuser and not actor.is_superuser:
+                messages.error(
+                    request,
+                    f"Chỉ Admin mới được thay đổi tài khoản Admin '{target.username}'.",
+                )
+                return redirect("tickets:manage_users")
             new_role = request.POST.get("role")
             is_active = request.POST.get("is_active") == "on"
             if target != request.user:
@@ -454,26 +504,34 @@ def manage_categories_view(request: HttpRequest) -> HttpResponse:
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "create":
-            name = (request.POST.get("name") or "").strip()
-            description = (request.POST.get("description") or "").strip()
+            name = _clean_text(request.POST.get("name"))
+            description = _clean_text(request.POST.get("description"))
             if not name:
                 messages.error(request, "Tên danh mục không được để trống.")
+            elif len(name) > CATEGORY_NAME_MAX:
+                messages.error(request, CATEGORY_NAME_TOO_LONG)
             elif Category.objects.filter(name__iexact=name).exists():
                 messages.error(request, f"Danh mục '{name}' đã tồn tại.")
             else:
                 Category.objects.create(name=name, description=description)
                 messages.success(request, f"Đã thêm danh mục '{name}'.")
         elif action == "update":
-            cat = get_object_or_404(Category, pk=request.POST.get("category_id"))
-            name = (request.POST.get("name") or "").strip()
-            description = (request.POST.get("description") or "").strip()
-            if name:
+            cat = get_object_or_404(Category, pk=_parse_uuid(request.POST.get("category_id")))
+            name = _clean_text(request.POST.get("name"))
+            description = _clean_text(request.POST.get("description"))
+            if not name:
+                messages.error(request, "Tên danh mục không được để trống.")
+            elif len(name) > CATEGORY_NAME_MAX:
+                messages.error(request, CATEGORY_NAME_TOO_LONG)
+            elif Category.objects.filter(name__iexact=name).exclude(pk=cat.pk).exists():
+                messages.error(request, f"Danh mục '{name}' đã tồn tại.")
+            else:
                 cat.name = name
                 cat.description = description
                 cat.save(update_fields=["name", "description"])
                 messages.success(request, f"Đã cập nhật danh mục '{cat.name}'.")
         elif action == "delete":
-            cat = get_object_or_404(Category, pk=request.POST.get("category_id"))
+            cat = get_object_or_404(Category, pk=_parse_uuid(request.POST.get("category_id")))
             try:
                 cat_name = cat.name
                 cat.delete()
@@ -515,7 +573,7 @@ def manage_history_view(request: HttpRequest) -> HttpResponse:
         messages.error(request, "Chỉ Quản lý hoặc Admin mới có quyền tra cứu nhật ký hệ thống.")
         return redirect("tickets:list")
 
-    q = (request.GET.get("q") or "").strip()
+    q = _clean_text(request.GET.get("q"))
     histories = TicketHistory.objects.select_related("ticket", "actor").order_by("-created_at")
     if q:
         histories = histories.filter(

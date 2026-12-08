@@ -98,7 +98,19 @@ def test_doi_vai_tro_dong_bo_is_staff(client, manager):
     assert target.role == User.Role.AGENT and not target.is_staff
 
 
-def test_ha_vai_tro_superuser_van_giu_is_staff(client, manager):
+def test_quan_ly_khong_sua_duoc_tai_khoan_superuser(client, manager):
+    admin = AgentFactory(is_superuser=True, is_staff=True)
+    response = client.post(
+        reverse(USERS_URL),
+        {"action": "update_user", "user_id": admin.pk, "role": User.Role.CUSTOMER},
+    )
+    admin.refresh_from_db()
+    assert admin.role == User.Role.AGENT and admin.is_active and admin.is_staff
+    assert any("Chỉ Admin" in m for m in _messages(response))
+
+
+def test_superuser_ha_vai_tro_superuser_khac_van_giu_is_staff(client):
+    client.force_login(ManagerFactory(is_superuser=True, is_staff=True))
     admin = AgentFactory(is_superuser=True, is_staff=True)
     client.post(
         reverse(USERS_URL),

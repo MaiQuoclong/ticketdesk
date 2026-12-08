@@ -26,7 +26,9 @@ def _media_tmp(settings, tmp_path):
 
 
 def _png(name="anh.png", size=16):
-    return SimpleUploadedFile(name, b"\x89PNG" + b"0" * (size - 4), content_type="image/png")
+    return SimpleUploadedFile(
+        name, b"\x89PNG\r\n\x1a\n" + b"0" * (size - 8), content_type="image/png"
+    )
 
 
 def _payload(category, **extra):

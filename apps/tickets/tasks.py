@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 REMINDER_LIST_LIMIT = 50
 REMINDER_KEY_TTL = 2 * 24 * 3600
+REPORT_MAX_AGE_HOURS = 24
 
 RETRY_OPTIONS = {
     "autoretry_for": (SMTPException, OSError),
@@ -201,6 +202,17 @@ def export_tickets_report(self, user_id: str, date_from: str, date_to: str) -> d
         extra={"event": "export_tickets_report", "task_id": task_id, "rows": rows, "file": name},
     )
     return {"file": name, "rows": rows, "user_id": user_id}
+
+
+@shared_task(ignore_result=True)
+def cleanup_old_reports(max_age_hours: int = REPORT_MAX_AGE_HOURS) -> int:
+    """Xoá tệp Excel đã xuất quá hạn (đường dẫn tải chỉ dùng được trong thời gian ngắn)."""
+    deleted = reports.delete_old_reports(max_age_hours)
+    logger.info(
+        "Đã dọn tệp báo cáo cũ",
+        extra={"event": "cleanup_old_reports", "deleted": deleted, "max_age_hours": max_age_hours},
+    )
+    return deleted
 
 
 WEBHOOK_SENT_TTL = 7 * 24 * 3600
