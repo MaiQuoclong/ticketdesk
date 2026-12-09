@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 from datetime import date
@@ -224,6 +225,17 @@ class WebhookServerError(Exception):
     """Máy nhận webhook trả lỗi 5xx, cần thử lại."""
 
 
+def _is_blocked_webhook_host(hostname: str) -> bool:
+    host = hostname.strip().lower().rstrip(".")
+    if host in ("localhost", "localhost.localdomain"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
+
+
 def webhook_signature(body: bytes, secret: str) -> str:
     """Chữ ký HMAC-SHA256 của thân request, dạng sha256=<hex>."""
     digest = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
@@ -278,6 +290,9 @@ def send_webhook(
     parsed = urllib_parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         logger.warning("URL webhook không hợp lệ", extra={**log, "reason": "invalid_url"})
+        return 0
+    if not settings.DEBUG and _is_blocked_webhook_host(parsed.hostname):
+        logger.warning("Chặn webhook tới địa chỉ nội bộ", extra={**log, "reason": "private_host"})
         return 0
     key = f"tickets:webhook-sent:{event_id}"
     if cache.get(key):

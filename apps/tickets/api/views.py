@@ -1,6 +1,6 @@
 import logging
 from contextlib import suppress
-from typing import cast
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from celery.result import AsyncResult
@@ -139,6 +139,7 @@ class TicketViewSet(viewsets.ModelViewSet):
                 setattr(locked, field, value)
             if validated:
                 locked.save(update_fields=[*validated.keys(), "updated_at"])
+            cast(Any, locked).comment_count = getattr(instance, "comment_count", 0)
             serializer.instance = locked
             record_ticket_edit(ticket=locked, before=before, actor=cast(User, self.request.user))
 

@@ -426,3 +426,36 @@ def test_ticket_update_does_not_overwrite_concurrent_assign_or_status():
     assert ticket.title == "Tiêu đề mới sau khi gán"
     assert ticket.status == Ticket.Status.IN_PROGRESS
     assert ticket.assignee_id == agent.pk
+
+
+def test_ticket_patch_preserves_comment_count_in_response():
+    ticket = TicketFactory(category=CategoryFactory())
+    CommentFactory(ticket=ticket, author=ticket.created_by, content="Bình luận 1")
+    CommentFactory(ticket=ticket, author=AgentFactory(), content="Ghi chú nội bộ", is_internal=True)
+
+    resp_customer = _api(ticket.created_by).patch(
+        f"/api/v1/tickets/{ticket.pk}/", {"title": "Tiêu đề đã cập nhật"}, format="json"
+    )
+    assert resp_customer.status_code == 200
+    assert resp_customer.data["comment_count"] == 1
+
+    resp_manager = _api(ManagerFactory()).patch(
+        f"/api/v1/tickets/{ticket.pk}/", {"title": "Tiêu đề quản lý sửa"}, format="json"
+    )
+    assert resp_manager.status_code == 200
+    assert resp_manager.data["comment_count"] == 2
+
+
+def test_webhook_blocks_private_ip_and_localhost_when_debug_false(settings):
+    settings.DEBUG = False
+    ticket = TicketFactory(category=CategoryFactory())
+    for bad_url in (
+        "http://127.0.0.1:8000/hook",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://localhost:8025/api",
+    ):
+        settings.WEBHOOK_URL = bad_url
+        assert (
+            tasks.send_webhook("ticket.status_changed", str(ticket.pk), bad_url, "new", "closed")
+            == 0
+        )
