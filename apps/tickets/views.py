@@ -295,11 +295,14 @@ class TicketUpdateView(LoginRequiredMixin, TicketQuerysetMixin, UpdateView):
                 messages.error(self.request, "Ticket đã đóng, không thể chỉnh sửa.")
                 return redirect("tickets:detail", pk=locked.pk)
             before = snapshot_ticket(locked)
-            response = super().form_valid(form)
-            record_ticket_edit(
-                ticket=form.instance, before=before, actor=cast(User, self.request.user)
+            for field in ("title", "category", "priority", "description"):
+                setattr(locked, field, form.cleaned_data[field])
+            locked.save(
+                update_fields=["title", "category", "priority", "description", "updated_at"]
             )
-        return response
+            self.object = locked
+            record_ticket_edit(ticket=locked, before=before, actor=cast(User, self.request.user))
+        return redirect(self.get_success_url())
 
     def get_success_url(self):
         messages.success(self.request, "Đã cập nhật thông tin ticket.")
@@ -318,7 +321,7 @@ def _get_accessible_ticket(request: HttpRequest, pk) -> Ticket:
     return ticket
 
 
-@login_required
+@htmx_login_required
 @require_POST
 def ticket_upload_view(request: HttpRequest, pk) -> HttpResponse:
     ticket = _get_accessible_ticket(request, pk)
@@ -478,6 +481,8 @@ def manage_users_view(request: HttpRequest) -> HttpResponse:
             username_error = _username_error(username)
             if not username or not password:
                 messages.error(request, "Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.")
+            elif len(password) > 256:
+                messages.error(request, "Mật khẩu tối đa 256 ký tự.")
             elif username_error:
                 messages.error(request, username_error)
             elif email and (len(email) > EMAIL_MAX or not _is_valid_email(email)):

@@ -328,3 +328,101 @@ def test_superuser_with_customer_role_sees_internal_comments_via_api():
     assert resp.status_code == 200
     assert len(resp.data) == 1
     assert resp.data[0]["is_internal"] is True
+
+
+def test_fake_docx_zip_without_word_structure_is_rejected():
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("evil.txt", "not docx")
+    fake_docx = SimpleUploadedFile("fake.docx", buf.getvalue())
+    ticket = TicketFactory(category=CategoryFactory())
+
+    resp = _api(ticket.created_by).post(
+        f"/api/v1/tickets/{ticket.pk}/attachments/",
+        {"file": fake_docx},
+        format="multipart",
+    )
+    assert resp.status_code == 400
+    assert ticket.attachments.count() == 0
+
+
+def test_safe_original_name_strips_control_characters():
+    assert safe_original_name('a"b\r\nc.png') == 'a"b_c.png'
+
+
+def test_ticket_upload_view_unauthenticated_htmx_returns_204_redirect(client):
+    ticket = TicketFactory(category=CategoryFactory())
+    resp = client.post(
+        reverse("tickets:upload", args=[ticket.pk]),
+        HTTP_HX_REQUEST="true",
+    )
+    assert resp.status_code == 204
+    assert reverse("accounts:login") in resp.headers.get("HX-Redirect", "")
+
+
+def test_format_duration_handles_negative_timedelta():
+    from apps.tickets import selectors
+
+    assert selectors.format_duration(timedelta(seconds=-30)) == "< 1 giờ"
+    assert selectors.format_duration(timedelta(0)) == "< 1 giờ"
+
+
+def test_login_api_rejects_overlong_password():
+    resp = APIClient().post(
+        "/api/v1/auth/login/",
+        {"username": "khach", "password": "a" * 300},
+        format="json",
+    )
+    assert resp.status_code == 400
+
+
+def test_report_export_status_and_download_handle_non_dict_result(monkeypatch):
+    from uuid import uuid4
+
+    from django.core.cache import cache
+
+    from apps.tickets.api import views as api_views
+
+    manager = ManagerFactory()
+    task_id = uuid4()
+    cache.set(api_views._export_owner_key(str(task_id)), str(manager.pk), timeout=60)
+
+    class _FakeResult:
+        state = "SUCCESS"
+        result = "corrupted-non-dict"
+
+    monkeypatch.setattr(api_views, "AsyncResult", lambda _tid: _FakeResult())
+
+    api = _api(manager)
+    status_resp = api.get(f"/api/v1/reports/export/{task_id}/")
+    assert status_resp.status_code == 200
+    assert status_resp.data["status"] == "failure"
+
+    dl_resp = api.get(f"/api/v1/reports/export/{task_id}/download/")
+    assert dl_resp.status_code == 404
+
+
+def test_ticket_update_does_not_overwrite_concurrent_assign_or_status():
+    from apps.tickets.api.serializers import TicketSerializer
+    from apps.tickets.api.views import TicketViewSet
+
+    ticket = TicketFactory(category=CategoryFactory(), status=Ticket.Status.NEW, assignee=None)
+    stale = Ticket.objects.get(pk=ticket.pk)
+    agent = AgentFactory()
+    manager = ManagerFactory()
+    services.assign_ticket(ticket=ticket, agent=agent, actor=manager)
+
+    serializer = TicketSerializer(stale, data={"title": "Tiêu đề mới sau khi gán"}, partial=True)
+    assert serializer.is_valid(), serializer.errors
+
+    view = TicketViewSet()
+    view.request = type("Req", (), {"user": ticket.created_by})()
+    view.perform_update(serializer)
+
+    ticket.refresh_from_db()
+    assert ticket.title == "Tiêu đề mới sau khi gán"
+    assert ticket.status == Ticket.Status.IN_PROGRESS
+    assert ticket.assignee_id == agent.pk

@@ -134,8 +134,13 @@ class TicketViewSet(viewsets.ModelViewSet):
             if locked.status == Ticket.Status.CLOSED:
                 raise TicketClosedError("Ticket đã đóng, không thể chỉnh sửa.")
             before = snapshot_ticket(locked)
-            ticket = serializer.save()
-            record_ticket_edit(ticket=ticket, before=before, actor=cast(User, self.request.user))
+            validated = cast(dict, serializer.validated_data)
+            for field, value in validated.items():
+                setattr(locked, field, value)
+            if validated:
+                locked.save(update_fields=[*validated.keys(), "updated_at"])
+            serializer.instance = locked
+            record_ticket_edit(ticket=locked, before=before, actor=cast(User, self.request.user))
 
     def destroy(self, request: Request, *args, **kwargs) -> Response:
         instance = self.get_object()
@@ -443,10 +448,13 @@ class ReportExportStatusAPIView(APIView):
         state = EXPORT_STATES.get(result.state, "failure")
         data = {"task_id": str(task_id), "status": state, "rows": None, "download_url": None}
         if state == "success":
-            data["rows"] = result.result["rows"]
-            data["download_url"] = request.build_absolute_uri(
-                f"/api/v1/reports/export/{task_id}/download/"
-            )
+            if isinstance(result.result, dict) and "rows" in result.result:
+                data["rows"] = result.result["rows"]
+                data["download_url"] = request.build_absolute_uri(
+                    f"/api/v1/reports/export/{task_id}/download/"
+                )
+            else:
+                data["status"] = "failure"
         return Response(data, status=status.HTTP_200_OK)
 
 
@@ -458,9 +466,11 @@ class ReportExportDownloadAPIView(APIView):
     @extend_schema(responses={(200, XLSX_CONTENT_TYPE): bytes})
     def get(self, request: Request, task_id: UUID) -> FileResponse:
         result = _owned_export(request, task_id)
-        if result.state != "SUCCESS":
+        if result.state != "SUCCESS" or not isinstance(result.result, dict):
             raise Http404
-        name = result.result["file"]
+        name = result.result.get("file")
+        if not isinstance(name, str) or not name:
+            raise Http404
         path = reports.report_path(name)
         if not path.is_file():
             raise Http404

@@ -1,4 +1,6 @@
 import importlib
+import io
+import zipfile
 
 import pytest
 from django.apps import apps as global_apps
@@ -228,6 +230,14 @@ def test_tep_doi_duoi_bi_tu_choi_qua_api():
     assert ticket.attachments.count() == 0
 
 
+def _valid_docx_bytes() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<w:document/>")
+    return buf.getvalue()
+
+
 @pytest.mark.parametrize(
     ("name", "content"),
     [
@@ -235,7 +245,7 @@ def test_tep_doi_duoi_bi_tu_choi_qua_api():
         ("anh.jpg", b"\xff\xd8\xff\xe0" + b"0" * 16),
         ("anh.jpeg", b"\xff\xd8\xff\xdb" + b"0" * 16),
         ("tl.pdf", b"%PDF-1.7\n" + b"0" * 16),
-        ("tl.docx", b"PK\x03\x04" + b"0" * 16),
+        ("tl.docx", _valid_docx_bytes()),
     ],
 )
 def test_tep_dung_dinh_dang_duoc_chap_nhan(name, content):

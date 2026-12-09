@@ -24,12 +24,17 @@ fi
 APP_DIR="${APP_DIR:-/srv/ticketdesk}"
 DB_NAME="${DB_NAME:-ticketdesk}"
 DB_USER="${DB_USER:-ticketdesk}"
-HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8000/healthz/}"
 
 DB_FILE="$(realpath "$DB_FILE")"
 [ -z "$MEDIA_FILE" ] || MEDIA_FILE="$(realpath "$MEDIA_FILE")"
 
 cd "$APP_DIR"
+
+web_port=""
+if [ -f .env ]; then
+    web_port="$(grep '^WEB_PORT=' .env | cut -d= -f2- || true)"
+fi
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:${web_port:-8000}/healthz/}"
 
 compose() {
     docker compose -f docker-compose.yml -f docker-compose.prod.yml "$@"
