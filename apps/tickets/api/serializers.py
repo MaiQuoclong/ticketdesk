@@ -4,7 +4,7 @@ from typing import Any
 from rest_framework import serializers
 
 from apps.tickets.models import Attachment, Category, Comment, Ticket, TicketHistory
-from apps.tickets.validators import ALLOWED_EXTENSIONS, MAX_FILE_SIZE
+from apps.tickets.validators import ALLOWED_EXTENSIONS, MAX_FILE_SIZE, has_valid_signature
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -16,6 +16,11 @@ class CategorySerializer(serializers.ModelSerializer):
         cleaned = value.strip()
         if not cleaned:
             raise serializers.ValidationError("Tên danh mục không được để trống.")
+        duplicates = Category.objects.filter(name__iexact=cleaned)
+        if self.instance is not None:
+            duplicates = duplicates.exclude(pk=self.instance.pk)
+        if duplicates.exists():
+            raise serializers.ValidationError(f"Danh mục '{cleaned}' đã tồn tại.")
         return cleaned
 
 
@@ -159,6 +164,8 @@ class AttachmentSerializer(serializers.ModelSerializer):
             )
         if value.size > self.MAX_FILE_SIZE:
             raise serializers.ValidationError("File tối đa 5 MB.")
+        if not has_valid_signature(value):
+            raise serializers.ValidationError("Nội dung tệp không đúng với định dạng của đuôi tệp.")
         return value
 
 

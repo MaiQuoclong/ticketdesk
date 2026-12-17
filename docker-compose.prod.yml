@@ -1,0 +1,38 @@
+services:
+  db:
+    ports: !reset []
+    restart: unless-stopped
+
+  redis:
+    ports: !reset []
+    restart: unless-stopped
+
+  mailpit:
+    ports: !reset []
+    restart: unless-stopped
+
+  migrate:
+    environment:
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+
+  web:
+    ports: !override
+      - "127.0.0.1:${WEB_PORT:-8000}:8000"
+    environment:
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+      NUM_PROXIES: ${NUM_PROXIES:-1}
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  worker:
+    environment:
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+    logging: *logging
+
+  beat:
+    environment:
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+    logging: *logging

@@ -397,7 +397,9 @@ def test_ticket_attachments_validation_permissions_and_history(
         == 400
     )
 
-    valid_file = SimpleUploadedFile("screenshot.png", b"png-data", content_type="image/png")
+    valid_file = SimpleUploadedFile(
+        "screenshot.png", b"\x89PNG\r\n\x1a\npng-data", content_type="image/png"
+    )
     upload_resp = api.post(
         f"/api/v1/tickets/{ticket.id}/attachments/",
         {"file": valid_file},
@@ -405,7 +407,7 @@ def test_ticket_attachments_validation_permissions_and_history(
     )
     assert upload_resp.status_code == 201
     assert upload_resp.data["original_name"] == "screenshot.png"
-    assert upload_resp.data["size"] == 8
+    assert upload_resp.data["size"] == 16
     att_id = upload_resp.data["id"]
 
     api.force_authenticate(user=api_data["customer"])

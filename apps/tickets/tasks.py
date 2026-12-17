@@ -1,10 +1,12 @@
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 from datetime import date
 from smtplib import SMTPException
 from typing import Any
+from urllib import parse as urllib_parse
 from urllib import request as urllib_request
 from urllib.error import HTTPError, URLError
 from uuid import uuid4
@@ -25,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 REMINDER_LIST_LIMIT = 50
 REMINDER_KEY_TTL = 2 * 24 * 3600
+REPORT_MAX_AGE_HOURS = 24
 
 RETRY_OPTIONS = {
     "autoretry_for": (SMTPException, OSError),
@@ -203,12 +206,34 @@ def export_tickets_report(self, user_id: str, date_from: str, date_to: str) -> d
     return {"file": name, "rows": rows, "user_id": user_id}
 
 
+@shared_task(ignore_result=True)
+def cleanup_old_reports(max_age_hours: int = REPORT_MAX_AGE_HOURS) -> int:
+    """Xoá tệp Excel đã xuất quá hạn (đường dẫn tải chỉ dùng được trong thời gian ngắn)."""
+    deleted = reports.delete_old_reports(max_age_hours)
+    logger.info(
+        "Đã dọn tệp báo cáo cũ",
+        extra={"event": "cleanup_old_reports", "deleted": deleted, "max_age_hours": max_age_hours},
+    )
+    return deleted
+
+
 WEBHOOK_SENT_TTL = 7 * 24 * 3600
 WEBHOOK_SIGNATURE_HEADER = "X-TicketDesk-Signature"
 
 
 class WebhookServerError(Exception):
     """Máy nhận webhook trả lỗi 5xx, cần thử lại."""
+
+
+def _is_blocked_webhook_host(hostname: str) -> bool:
+    host = hostname.strip().lower().rstrip(".")
+    if host in ("localhost", "localhost.localdomain"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
 
 
 def webhook_signature(body: bytes, secret: str) -> str:
@@ -262,6 +287,13 @@ def send_webhook(
     if not url:
         return 0
     log = {"event": "send_webhook", "webhook_event": event, "event_id": event_id}
+    parsed = urllib_parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        logger.warning("URL webhook không hợp lệ", extra={**log, "reason": "invalid_url"})
+        return 0
+    if not settings.DEBUG and _is_blocked_webhook_host(parsed.hostname):
+        logger.warning("Chặn webhook tới địa chỉ nội bộ", extra={**log, "reason": "private_host"})
+        return 0
     key = f"tickets:webhook-sent:{event_id}"
     if cache.get(key):
         logger.info("Bỏ qua webhook đã gửi", extra={**log, "reason": "already_sent"})

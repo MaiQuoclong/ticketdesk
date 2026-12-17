@@ -13,7 +13,7 @@
       {% if user.is_authenticated %}
         <ul class="navbar-nav mv-nav-menu">
           <li class="nav-item"><a href="{% url 'tickets:list' %}" class="nav-link mv-nav-link">Danh sách Ticket</a></li>
-          {% if user.role == 'manager' or user.is_staff %}
+          {% if user.is_manager %}
             <li class="nav-item"><a href="{% url 'tickets:manage_stats' %}" class="nav-link mv-nav-link">Thống kê</a></li>
             <li class="nav-item"><a href="{% url 'tickets:manage_users' %}" class="nav-link mv-nav-link">Người dùng &amp; Vai trò</a></li>
             <li class="nav-item"><a href="{% url 'tickets:manage_categories' %}" class="nav-link mv-nav-link">Danh mục sự cố</a></li>

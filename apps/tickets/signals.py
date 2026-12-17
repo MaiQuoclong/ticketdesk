@@ -5,7 +5,7 @@ from django.dispatch import receiver
 from apps.accounts.models import User
 
 from . import selectors
-from .models import Category, Ticket
+from .models import Attachment, Category, Ticket
 
 
 @receiver(post_save, sender=Ticket)
@@ -19,3 +19,13 @@ def clear_stats_cache(sender, **kwargs) -> None:
     if kwargs.get("update_fields") == frozenset({"last_login"}):
         return
     transaction.on_commit(selectors.invalidate_stats)
+
+
+@receiver(post_delete, sender=Attachment)
+def delete_attachment_file(sender, instance: Attachment, **kwargs) -> None:
+    """Xoá tệp trên ổ đĩa sau khi bản ghi tệp đính kèm bị xoá và transaction đã commit."""
+    name = instance.file.name
+    if not name:
+        return
+    storage = instance.file.storage
+    transaction.on_commit(lambda: storage.delete(name))

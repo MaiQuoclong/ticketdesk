@@ -32,8 +32,8 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class LoginSerializer(serializers.Serializer):
-    username = serializers.CharField()
-    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    username = serializers.CharField(max_length=150)
+    password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=256)
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         request = self.context.get("request")
@@ -80,7 +80,12 @@ class TokenRefreshSerializer(serializers.Serializer):
             ) from exc
 
         record = RefreshToken.objects.filter(token=token_str).first()
-        if record is None or record.is_revoked or record.expires_at <= timezone.now():
+        if (
+            record is None
+            or record.is_revoked
+            or record.expires_at <= timezone.now()
+            or not record.user.is_active
+        ):
             raise AuthenticationFailed(
                 "Refresh token đã bị thu hồi hoặc hết hạn.",
                 code="token_revoked",

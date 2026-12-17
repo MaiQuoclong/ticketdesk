@@ -41,10 +41,12 @@
       </div>
     </form>
 
-    <div class="mv-login-hint">
-      <strong>Tài khoản mẫu (mật khẩu: <code>matkhau123</code>):</strong><br>
-      Quản lý: <code>quanly01</code> · Hỗ trợ: <code>agent01</code> · Khách: <code>khachhang01</code>
-    </div>
+    {% if debug %}
+      <div class="mv-login-hint">
+        <strong>Tài khoản mẫu (mật khẩu: <code>matkhau123</code>):</strong><br>
+        Quản lý: <code>quanly01</code> · Hỗ trợ: <code>agent01</code> · Khách: <code>khachhang01</code>
+      </div>
+    {% endif %}
   </section>
 </main>
 {% endblock %}

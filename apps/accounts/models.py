@@ -1,8 +1,15 @@
 import uuid
+from typing import ClassVar
 
 from django.conf import settings
-from django.contrib.auth.models import AbstractUser
+from django.contrib.auth.models import AbstractUser, UserManager
 from django.db import models
+
+
+class TicketDeskUserManager(UserManager["User"]):
+    def create_superuser(self, username, email=None, password=None, **extra_fields):
+        extra_fields.setdefault("role", User.Role.MANAGER)
+        return super().create_superuser(username, email, password, **extra_fields)
 
 
 class User(AbstractUser):
@@ -19,12 +26,20 @@ class User(AbstractUser):
         default=Role.CUSTOMER,
     )
 
+    objects: ClassVar[TicketDeskUserManager] = TicketDeskUserManager()
+    _should_revoke_tokens: bool = False
+
     class Meta:
         verbose_name = "Người dùng"
         verbose_name_plural = "Người dùng"
 
     def __str__(self) -> str:
         return f"{self.username} ({self.get_role_display()})"
+
+    @property
+    def is_manager(self) -> bool:
+        """Quản lý theo vai trò hoặc superuser; không dựa vào cờ is_staff của trang admin."""
+        return self.role == self.Role.MANAGER or self.is_superuser
 
 
 class RefreshToken(models.Model):
