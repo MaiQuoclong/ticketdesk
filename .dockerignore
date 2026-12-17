@@ -30,3 +30,7 @@ sales.py
 .pre-commit-config.yaml
 conftest.py
 **/tests
+docker-compose.prod.yml
+.gitattributes
+deploy
+scripts

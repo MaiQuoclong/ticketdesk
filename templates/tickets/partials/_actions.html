@@ -1,5 +1,5 @@
 <aside id="ticket-actions"{% if oob %} hx-swap-oob="true"{% endif %}>
-  {% if user.role == 'manager' %}
+  {% if user.is_manager %}
     <div class="mv-card">
       <div class="mv-card-header-crimson"><h2>Phân công xử lý</h2></div>
       <div class="mv-card-body">

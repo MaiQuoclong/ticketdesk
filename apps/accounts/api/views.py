@@ -3,6 +3,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.accounts.models import User
@@ -20,6 +21,8 @@ class LoginAPIView(APIView):
 
     permission_classes = [AllowAny]
     serializer_class = LoginSerializer
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
 
     def post(self, request: Request) -> Response:
         serializer = LoginSerializer(data=request.data, context={"request": request})
@@ -77,7 +80,7 @@ class AgentListAPIView(generics.ListAPIView):
         if (
             not isinstance(user, User)
             or not user.is_authenticated
-            or (user.role not in (User.Role.AGENT, User.Role.MANAGER) and not user.is_staff)
+            or (user.role != User.Role.AGENT and not user.is_manager)
         ):
             raise PermissionDenied("Chỉ nhân viên hỗ trợ hoặc quản lý mới được xem danh sách này.")
         return User.objects.filter(role=User.Role.AGENT, is_active=True).order_by("username")

@@ -640,7 +640,9 @@ def test_customer_cannot_comment_on_others_ticket(api):
 def test_upload_valid_attachment_returns_201(api):
     ticket = TicketFactory()
     api.force_authenticate(ticket.created_by)
-    upload = SimpleUploadedFile("loi.png", b"\x89PNG" + b"0" * 1024, content_type="image/png")
+    upload = SimpleUploadedFile(
+        "loi.png", b"\x89PNG\r\n\x1a\n" + b"0" * 1024, content_type="image/png"
+    )
 
     resp = api.post(f"{TICKETS}{ticket.pk}/attachments/", {"file": upload}, format="multipart")
 

@@ -27,6 +27,14 @@ x-app: &app
     WEBHOOK_TIMEOUT: ${WEBHOOK_TIMEOUT:-5}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
     LOG_FORMAT: ${LOG_FORMAT:-keyvalue}
+    SECURE_HSTS_PRELOAD: ${SECURE_HSTS_PRELOAD:-False}
+    SENTRY_DSN: ${SENTRY_DSN:-}
+    SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-local}
+    SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+    SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0.1}
+    NUM_PROXIES: ${NUM_PROXIES:-0}
+    THROTTLE_LOGIN: ${THROTTLE_LOGIN:-5/min}
+    LOGIN_FAILURE_LIMIT: ${LOGIN_FAILURE_LIMIT:-5}
   volumes:
     - media:/app/media
 
@@ -39,7 +47,7 @@ services:
       POSTGRES_USER: ticketdesk
       POSTGRES_PASSWORD: ${DB_PASSWORD:-ticketdesk}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -52,7 +60,7 @@ services:
     image: redis:7-alpine
     container_name: ticketdesk-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -65,8 +73,8 @@ services:
     image: axllent/mailpit:latest
     container_name: ticketdesk-mailpit
     ports:
-      - "1025:1025"
-      - "8025:8025"
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
 
   migrate:
     <<: *app

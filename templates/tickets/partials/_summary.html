@@ -11,7 +11,9 @@
         <div class="mv-detail-status">{{ ticket|status_badge }}</div>
       </div>
     </div>
-    <a href="{% url 'tickets:edit' ticket.pk %}" class="mv-btn mv-btn-crimson">Chỉnh sửa Ticket</a>
+    {% if ticket.status != "closed" %}
+      <a href="{% url 'tickets:edit' ticket.pk %}" class="mv-btn mv-btn-crimson">Chỉnh sửa Ticket</a>
+    {% endif %}
   </div>
 
   <div class="mv-detail-people">

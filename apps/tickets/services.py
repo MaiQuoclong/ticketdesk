@@ -65,8 +65,8 @@ def assign_ticket(*, ticket: Ticket, agent: User, actor: User) -> Ticket:
     original, ticket = ticket, _lock(ticket)
     if ticket.status == Ticket.Status.CLOSED:
         raise TicketClosedError("Ticket đã đóng, không thể gán người xử lý.")
-    if agent.role != User.Role.AGENT:
-        raise TicketServiceError("Người được gán phải có vai trò Nhân viên hỗ trợ.")
+    if agent.role != User.Role.AGENT or not agent.is_active:
+        raise TicketServiceError("Người được gán phải là Nhân viên hỗ trợ đang hoạt động.")
 
     old_assignee = ticket.assignee.username if ticket.assignee else "Chưa gán"
     old_status_value = ticket.status
@@ -115,7 +115,8 @@ def change_ticket_status(*, ticket: Ticket, new_status: str, actor: User) -> Tic
     ticket.status = new_status
     update_fields = ["status", "updated_at"]
 
-    if new_status == Ticket.Status.RESOLVED and not ticket.resolved_at:
+    done = new_status in (Ticket.Status.RESOLVED, Ticket.Status.CLOSED)
+    if done and not ticket.resolved_at:
         ticket.resolved_at = timezone.now()
         update_fields.append("resolved_at")
 
@@ -142,7 +143,7 @@ def add_comment(
     if ticket.status == Ticket.Status.CLOSED:
         raise TicketClosedError("Ticket đã đóng, không thể thêm bình luận mới.")
 
-    internal_flag = is_internal if author.role in (User.Role.AGENT, User.Role.MANAGER) else False
+    internal_flag = is_internal if (author.role == User.Role.AGENT or author.is_manager) else False
     comment = Comment.objects.create(
         ticket=ticket,
         author=author,
@@ -152,3 +153,42 @@ def add_comment(
     if not comment.is_internal:
         _enqueue(notify_new_comment, str(comment.pk))
     return comment
+
+
+EDIT_TRACKED_FIELDS = {
+    "title": "Tiêu đề",
+    "category": "Danh mục",
+    "priority": "Độ ưu tiên",
+    "description": "Mô tả",
+}
+
+
+def _edit_display(ticket: Ticket, field: str) -> str:
+    if field == "category":
+        return ticket.category.name if ticket.category_id else ""
+    if field == "priority":
+        return str(ticket.get_priority_display())
+    return str(getattr(ticket, field) or "")
+
+
+def snapshot_ticket(ticket: Ticket) -> dict[str, str]:
+    """Chụp giá trị hiển thị của các trường người dùng được sửa, dùng trước khi lưu."""
+    return {field: _edit_display(ticket, field) for field in EDIT_TRACKED_FIELDS}
+
+
+def record_ticket_edit(*, ticket: Ticket, before: dict[str, str], actor: User) -> int:
+    """Ghi lịch sử cho từng trường đã thay đổi khi sửa thông tin ticket."""
+    after = snapshot_ticket(ticket)
+    histories = [
+        TicketHistory(
+            ticket=ticket,
+            actor=actor,
+            field=label,
+            old_value=before[field],
+            new_value=after[field],
+        )
+        for field, label in EDIT_TRACKED_FIELDS.items()
+        if before[field] != after[field]
+    ]
+    TicketHistory.objects.bulk_create(histories)
+    return len(histories)

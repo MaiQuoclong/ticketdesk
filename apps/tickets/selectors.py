@@ -94,6 +94,8 @@ def tickets_by_category() -> QuerySet[Category]:
 def format_duration(value: timedelta | None) -> str:
     if value is None:
         return "—"
+    if value.total_seconds() <= 0:
+        return "< 1 giờ"
     hours = int(value.total_seconds() // 3600)
     days, hours = divmod(hours, 24)
     if days:

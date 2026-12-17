@@ -8,7 +8,7 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -151,3 +151,59 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy lên VPS
+    needs: docker
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      SSH_HOST: ${{ secrets.SSH_HOST }}
+      SSH_USER: ${{ secrets.SSH_USER }}
+      SSH_KEY: ${{ secrets.SSH_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+      APP_DIR: /srv/ticketdesk
+    steps:
+      - name: Kiểm tra secret
+        id: check
+        run: |
+          if [ -z "$SSH_HOST" ] || [ -z "$SSH_USER" ] || [ -z "$SSH_KEY" ]; then
+            echo "::warning::Chưa cấu hình SSH_HOST, SSH_USER, SSH_KEY nên bỏ qua deploy"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ready == 'true'
+
+      - name: Cấu hình SSH
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::error::Thiếu secret SSH_KNOWN_HOSTS để xác thực khoá máy chủ SSH"
+            exit 1
+          fi
+          printf 'Host %s\n  IdentityFile ~/.ssh/id_deploy\n  StrictHostKeyChecking yes\n' "$SSH_HOST" > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+
+      - name: Chép file compose và script lên VPS
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          scp docker-compose.yml docker-compose.prod.yml "$SSH_USER@$SSH_HOST:$APP_DIR/"
+          scp scripts/*.sh "$SSH_USER@$SSH_HOST:$APP_DIR/scripts/"
+
+      - name: Chạy deploy.sh
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          # shellcheck disable=SC2029
+          ssh "$SSH_USER@$SSH_HOST" "bash $APP_DIR/scripts/deploy.sh sha-${GITHUB_SHA::7}"

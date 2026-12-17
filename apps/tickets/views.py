@@ -1,12 +1,15 @@
 import uuid
 from functools import wraps
-from typing import cast
+from typing import TypeGuard, cast
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db import transaction
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+from django.db import IntegrityError, transaction
 from django.db.models import Count, IntegerField, OuterRef, ProtectedError, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse
@@ -27,9 +30,30 @@ from .services import (
     add_comment,
     assign_ticket,
     change_ticket_status,
+    record_ticket_edit,
+    snapshot_ticket,
 )
+from .validators import MAX_FILES_PER_TICKET, safe_original_name
 
 OVERDUE_LIST_LIMIT = 20
+PRIORITY_VALUES = {str(value) for value in Ticket.Priority.values}
+CATEGORY_NAME_MAX = Category._meta.get_field("name").max_length or 100
+CATEGORY_NAME_TOO_LONG = f"Tên danh mục tối đa {CATEGORY_NAME_MAX} ký tự."
+USERNAME_MAX = User._meta.get_field("username").max_length or 150
+EMAIL_MAX = User._meta.get_field("email").max_length or 254
+
+
+def _is_customer(user) -> TypeGuard[User]:
+    return (
+        isinstance(user, User)
+        and user.is_authenticated
+        and user.role == User.Role.CUSTOMER
+        and not user.is_superuser
+    )
+
+
+def _clean_text(value: str | None) -> str:
+    return (value or "").replace("\x00", "").strip()
 
 
 def _parse_uuid(value: str | None) -> uuid.UUID | None:
@@ -49,7 +73,7 @@ class TicketQuerysetMixin:
     def get_queryset(self):
         qs = Ticket.objects.select_related("category", "assignee", "created_by")
         user = self.request.user
-        if isinstance(user, User) and user.is_authenticated and user.role == User.Role.CUSTOMER:
+        if _is_customer(user):
             qs = qs.filter(created_by=user)
         return qs
 
@@ -87,11 +111,11 @@ class TicketListView(LoginRequiredMixin, TicketQuerysetMixin, ListView):
         priority = self.request.GET.get("priority")
         category = self.request.GET.get("category")
         assignee = self.request.GET.get("assignee")
-        q = (self.request.GET.get("q") or "").strip()
+        q = _clean_text(self.request.GET.get("q"))
 
         if status in Ticket.Status.values:
             qs = qs.filter(status=status)
-        if priority and priority.isdigit():
+        if priority in PRIORITY_VALUES:
             qs = qs.filter(priority=int(priority))
         category_id = _parse_uuid(category)
         if category_id:
@@ -106,7 +130,7 @@ class TicketListView(LoginRequiredMixin, TicketQuerysetMixin, ListView):
             qs = qs.filter(Q(title__icontains=q) | Q(description__icontains=q))
         comments = Comment.objects.filter(ticket=OuterRef("pk"))
         user = self.request.user
-        if isinstance(user, User) and user.role == User.Role.CUSTOMER:
+        if _is_customer(user):
             comments = comments.filter(is_internal=False)
         comment_count = comments.order_by().values("ticket").annotate(n=Count("id")).values("n")
         return qs.annotate(
@@ -115,7 +139,7 @@ class TicketListView(LoginRequiredMixin, TicketQuerysetMixin, ListView):
 
     def _can_filter_assignee(self) -> bool:
         user = self.request.user
-        return isinstance(user, User) and user.role != User.Role.CUSTOMER
+        return isinstance(user, User) and not _is_customer(user)
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -170,8 +194,13 @@ def htmx_login_required(view):
 def _detail_context(request: HttpRequest, ticket: Ticket, comment_form=None) -> dict:
     user = cast(User, request.user)
     comments_qs = ticket.comments.select_related("author")
-    if user.role == User.Role.CUSTOMER:
+    if _is_customer(user):
         comments_qs = comments_qs.filter(is_internal=False)
+    status_choices = (
+        Ticket.Status.choices
+        if user.is_manager
+        else [choice for choice in Ticket.Status.choices if choice[0] != Ticket.Status.CLOSED]
+    )
     ctx = {
         "ticket": ticket,
         "comments": comments_qs,
@@ -179,9 +208,9 @@ def _detail_context(request: HttpRequest, ticket: Ticket, comment_form=None) -> 
         "comment_form": comment_form or CommentForm(),
         "attachments": ticket.attachments.select_related("uploaded_by").order_by("-created_at"),
         "upload_form": AttachmentUploadForm(),
-        "status_choices": Ticket.Status.choices,
+        "status_choices": status_choices,
     }
-    if user.role == User.Role.MANAGER:
+    if user.is_manager:
         ctx["agents"] = User.objects.filter(role=User.Role.AGENT, is_active=True)
     return ctx
 
@@ -210,7 +239,11 @@ class TicketDetailView(LoginRequiredMixin, TicketQuerysetMixin, DetailView):
 def _save_attachments(ticket: Ticket, user, files) -> list[Attachment]:
     return [
         Attachment.objects.create(
-            ticket=ticket, uploaded_by=user, file=f, original_name=f.name, size=f.size
+            ticket=ticket,
+            uploaded_by=user,
+            file=f,
+            original_name=safe_original_name(f.name),
+            size=f.size,
         )
         for f in files
     ]
@@ -243,6 +276,34 @@ class TicketUpdateView(LoginRequiredMixin, TicketQuerysetMixin, UpdateView):
     form_class = TicketForm
     template_name = "tickets/ticket_form.html"
 
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated:
+            ticket = self.get_object()
+            if ticket.status == Ticket.Status.CLOSED:
+                messages.error(request, "Ticket đã đóng, không thể chỉnh sửa.")
+                return redirect("tickets:detail", pk=ticket.pk)
+        return super().dispatch(request, *args, **kwargs)
+
+    def form_valid(self, form):
+        with transaction.atomic():
+            locked = (
+                Ticket.objects.select_for_update()
+                .select_related("category")
+                .get(pk=form.instance.pk)
+            )
+            if locked.status == Ticket.Status.CLOSED:
+                messages.error(self.request, "Ticket đã đóng, không thể chỉnh sửa.")
+                return redirect("tickets:detail", pk=locked.pk)
+            before = snapshot_ticket(locked)
+            for field in ("title", "category", "priority", "description"):
+                setattr(locked, field, form.cleaned_data[field])
+            locked.save(
+                update_fields=["title", "category", "priority", "description", "updated_at"]
+            )
+            self.object = locked
+            record_ticket_edit(ticket=locked, before=before, actor=cast(User, self.request.user))
+        return redirect(self.get_success_url())
+
     def get_success_url(self):
         messages.success(self.request, "Đã cập nhật thông tin ticket.")
         ticket = cast(Ticket, self.object)
@@ -252,7 +313,7 @@ class TicketUpdateView(LoginRequiredMixin, TicketQuerysetMixin, UpdateView):
 def _get_accessible_ticket(request: HttpRequest, pk) -> Ticket:
     qs = Ticket.objects.select_related("category", "assignee", "created_by")
     user = request.user
-    if isinstance(user, User) and user.role == User.Role.CUSTOMER:
+    if _is_customer(user):
         qs = qs.filter(created_by=user)
     ticket = qs.filter(pk=pk).first()
     if not ticket:
@@ -260,20 +321,30 @@ def _get_accessible_ticket(request: HttpRequest, pk) -> Ticket:
     return ticket
 
 
-@login_required
+@htmx_login_required
 @require_POST
 def ticket_upload_view(request: HttpRequest, pk) -> HttpResponse:
     ticket = _get_accessible_ticket(request, pk)
-    if ticket.status == Ticket.Status.CLOSED:
-        messages.error(request, "Ticket đã đóng, không thể tải tệp đính kèm.")
-        return redirect("tickets:detail", pk=pk)
     form = AttachmentUploadForm(request.POST, request.FILES)
-    if form.is_valid():
-        saved = _save_attachments(ticket, request.user, form.cleaned_data["attachments"])
-        messages.success(request, f"Đã tải lên {len(saved)} tệp.")
-    else:
+    if not form.is_valid():
         for error in form.errors.get("attachments", []):
             messages.error(request, str(error))
+        return redirect(f"{reverse('tickets:detail', kwargs={'pk': pk})}#tab-attachments")
+    files = form.cleaned_data["attachments"]
+    with transaction.atomic():
+        locked = Ticket.objects.select_for_update().get(pk=ticket.pk)
+        if locked.status == Ticket.Status.CLOSED:
+            messages.error(request, "Ticket đã đóng, không thể tải tệp đính kèm.")
+            return redirect("tickets:detail", pk=pk)
+        current_count = locked.attachments.count()
+        if current_count + len(files) > MAX_FILES_PER_TICKET:
+            messages.error(
+                request,
+                f"Mỗi ticket chỉ được đính kèm tối đa {MAX_FILES_PER_TICKET} tệp.",
+            )
+            return redirect(f"{reverse('tickets:detail', kwargs={'pk': pk})}#tab-attachments")
+        saved = _save_attachments(locked, request.user, files)
+    messages.success(request, f"Đã tải lên {len(saved)} tệp.")
     return redirect(f"{reverse('tickets:detail', kwargs={'pk': pk})}#tab-attachments")
 
 
@@ -281,7 +352,7 @@ def ticket_upload_view(request: HttpRequest, pk) -> HttpResponse:
 def attachment_download_view(request: HttpRequest, pk) -> FileResponse:
     qs = Attachment.objects.select_related("ticket")
     user = request.user
-    if isinstance(user, User) and user.role == User.Role.CUSTOMER:
+    if _is_customer(user):
         qs = qs.filter(ticket__created_by=user)
     attachment = qs.filter(pk=pk).first()
     if not attachment or not attachment.file:
@@ -297,13 +368,14 @@ def attachment_download_view(request: HttpRequest, pk) -> FileResponse:
 @require_POST
 def ticket_assign_view(request: HttpRequest, pk) -> HttpResponse:
     user = cast(User, request.user)
-    if user.role != User.Role.MANAGER:
+    if not user.is_manager:
         messages.error(request, "Chỉ Quản lý mới có quyền gán người xử lý.")
         return _ticket_action_response(request, pk)
 
     ticket = _get_accessible_ticket(request, pk)
     agent_id = _parse_uuid(request.POST.get("agent_id"))
-    agent = User.objects.filter(pk=agent_id, role=User.Role.AGENT).first() if agent_id else None
+    agents = User.objects.filter(role=User.Role.AGENT, is_active=True)
+    agent = agents.filter(pk=agent_id).first() if agent_id else None
     if agent is None:
         messages.error(request, "Vui lòng chọn một nhân viên hỗ trợ hợp lệ.")
         return _ticket_action_response(request, pk)
@@ -319,12 +391,15 @@ def ticket_assign_view(request: HttpRequest, pk) -> HttpResponse:
 @require_POST
 def ticket_status_view(request: HttpRequest, pk) -> HttpResponse:
     user = cast(User, request.user)
-    if user.role == User.Role.CUSTOMER:
+    if _is_customer(user):
         messages.error(request, "Khách hàng không được tự đổi trạng thái xử lý.")
         return _ticket_action_response(request, pk)
 
     ticket = _get_accessible_ticket(request, pk)
     new_status = request.POST.get("status", "")
+    if new_status == Ticket.Status.CLOSED and not user.is_manager:
+        messages.error(request, "Chỉ Quản lý mới có quyền đóng ticket.")
+        return _ticket_action_response(request, pk)
     try:
         change_ticket_status(ticket=ticket, new_status=new_status, actor=user)
         messages.success(request, f"Đã chuyển trạng thái sang {ticket.get_status_display()}.")
@@ -356,13 +431,27 @@ def ticket_comment_view(request: HttpRequest, pk) -> HttpResponse:
     return _ticket_action_response(request, pk)
 
 
+def _username_error(username: str) -> str | None:
+    if len(username) > USERNAME_MAX:
+        return f"Tên đăng nhập tối đa {USERNAME_MAX} ký tự."
+    try:
+        User.username_validator(username)
+    except ValidationError:
+        return "Tên đăng nhập chỉ gồm chữ, số và các ký tự @ . + - _ (không có khoảng trắng)."
+    return None
+
+
+def _is_valid_email(email: str) -> bool:
+    try:
+        validate_email(email)
+    except ValidationError:
+        return False
+    return True
+
+
 def _check_manager(request: HttpRequest) -> bool:
     user = request.user
-    return (
-        isinstance(user, User)
-        and user.is_authenticated
-        and (user.role == User.Role.MANAGER or user.is_staff)
-    )
+    return isinstance(user, User) and user.is_authenticated and user.is_manager
 
 
 def _count_tickets_by(field: str) -> Coalesce:
@@ -385,33 +474,60 @@ def manage_users_view(request: HttpRequest) -> HttpResponse:
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "create_user":
-            username = (request.POST.get("username") or "").strip()
-            email = (request.POST.get("email") or "").strip()
+            username = _clean_text(request.POST.get("username"))
+            email = _clean_text(request.POST.get("email"))
             password = request.POST.get("password") or ""
             role = request.POST.get("role") or User.Role.CUSTOMER
+            username_error = _username_error(username)
             if not username or not password:
                 messages.error(request, "Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.")
-            elif User.objects.filter(username=username).exists():
+            elif len(password) > 256:
+                messages.error(request, "Mật khẩu tối đa 256 ký tự.")
+            elif username_error:
+                messages.error(request, username_error)
+            elif email and (len(email) > EMAIL_MAX or not _is_valid_email(email)):
+                messages.error(request, f"Email '{email}' không hợp lệ.")
+            elif User.objects.filter(username__iexact=username).exists():
                 messages.error(request, f"Tài khoản '{username}' đã tồn tại.")
             else:
-                User.objects.create_user(
-                    username=username,
-                    email=email,
-                    password=password,
-                    role=role if role in User.Role.values else User.Role.CUSTOMER,
-                    is_staff=(role == User.Role.MANAGER),
-                )
-                messages.success(request, f"Đã tạo tài khoản '{username}' thành công!")
+                role = role if role in User.Role.values else User.Role.CUSTOMER
+                candidate = User(username=username, email=email, role=role)
+                try:
+                    validate_password(password, user=candidate)
+                except ValidationError as exc:
+                    for error in exc.messages:
+                        messages.error(request, error)
+                else:
+                    try:
+                        User.objects.create_user(
+                            username=username,
+                            email=email,
+                            password=password,
+                            role=role,
+                            is_staff=(role == User.Role.MANAGER),
+                        )
+                    except IntegrityError:
+                        messages.error(request, f"Tài khoản '{username}' đã tồn tại.")
+                    else:
+                        messages.success(request, f"Đã tạo tài khoản '{username}' thành công!")
         elif action == "update_user":
-            user_id = request.POST.get("user_id")
+            user_id = _parse_uuid(request.POST.get("user_id"))
             target = get_object_or_404(User, pk=user_id)
+            actor = cast(User, request.user)
+            if target.is_superuser and not actor.is_superuser:
+                messages.error(
+                    request,
+                    f"Chỉ Admin mới được thay đổi tài khoản Admin '{target.username}'.",
+                )
+                return redirect("tickets:manage_users")
             new_role = request.POST.get("role")
             is_active = request.POST.get("is_active") == "on"
-            if new_role in User.Role.values:
-                target.role = new_role
             if target != request.user:
+                if new_role in User.Role.values:
+                    target.role = new_role
                 target.is_active = is_active
-            target.save(update_fields=["role", "is_active"])
+            target.is_staff = target.role == User.Role.MANAGER or target.is_superuser
+            target.save(update_fields=["role", "is_active", "is_staff"])
             messages.success(request, f"Đã cập nhật quyền cho tài khoản '{target.username}'.")
         return redirect("tickets:manage_users")
 
@@ -435,26 +551,42 @@ def manage_categories_view(request: HttpRequest) -> HttpResponse:
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "create":
-            name = (request.POST.get("name") or "").strip()
-            description = (request.POST.get("description") or "").strip()
+            name = _clean_text(request.POST.get("name"))
+            description = _clean_text(request.POST.get("description"))
             if not name:
                 messages.error(request, "Tên danh mục không được để trống.")
+            elif len(name) > CATEGORY_NAME_MAX:
+                messages.error(request, CATEGORY_NAME_TOO_LONG)
             elif Category.objects.filter(name__iexact=name).exists():
                 messages.error(request, f"Danh mục '{name}' đã tồn tại.")
             else:
-                Category.objects.create(name=name, description=description)
-                messages.success(request, f"Đã thêm danh mục '{name}'.")
+                try:
+                    Category.objects.create(name=name, description=description)
+                except IntegrityError:
+                    messages.error(request, f"Danh mục '{name}' đã tồn tại.")
+                else:
+                    messages.success(request, f"Đã thêm danh mục '{name}'.")
         elif action == "update":
-            cat = get_object_or_404(Category, pk=request.POST.get("category_id"))
-            name = (request.POST.get("name") or "").strip()
-            description = (request.POST.get("description") or "").strip()
-            if name:
+            cat = get_object_or_404(Category, pk=_parse_uuid(request.POST.get("category_id")))
+            name = _clean_text(request.POST.get("name"))
+            description = _clean_text(request.POST.get("description"))
+            if not name:
+                messages.error(request, "Tên danh mục không được để trống.")
+            elif len(name) > CATEGORY_NAME_MAX:
+                messages.error(request, CATEGORY_NAME_TOO_LONG)
+            elif Category.objects.filter(name__iexact=name).exclude(pk=cat.pk).exists():
+                messages.error(request, f"Danh mục '{name}' đã tồn tại.")
+            else:
                 cat.name = name
                 cat.description = description
-                cat.save(update_fields=["name", "description"])
-                messages.success(request, f"Đã cập nhật danh mục '{cat.name}'.")
+                try:
+                    cat.save(update_fields=["name", "description"])
+                except IntegrityError:
+                    messages.error(request, f"Danh mục '{name}' đã tồn tại.")
+                else:
+                    messages.success(request, f"Đã cập nhật danh mục '{cat.name}'.")
         elif action == "delete":
-            cat = get_object_or_404(Category, pk=request.POST.get("category_id"))
+            cat = get_object_or_404(Category, pk=_parse_uuid(request.POST.get("category_id")))
             try:
                 cat_name = cat.name
                 cat.delete()
@@ -496,7 +628,7 @@ def manage_history_view(request: HttpRequest) -> HttpResponse:
         messages.error(request, "Chỉ Quản lý hoặc Admin mới có quyền tra cứu nhật ký hệ thống.")
         return redirect("tickets:list")
 
-    q = (request.GET.get("q") or "").strip()
+    q = _clean_text(request.GET.get("q"))
     histories = TicketHistory.objects.select_related("ticket", "actor").order_by("-created_at")
     if q:
         histories = histories.filter(

@@ -1,11 +1,12 @@
 import logging
 from contextlib import suppress
-from typing import cast
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from celery.result import AsyncResult
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Count, IntegerField, OuterRef, ProtectedError, Subquery
 from django.db.models.functions import Coalesce
 from django.http import FileResponse, Http404
@@ -28,8 +29,11 @@ from apps.tickets.services import (
     add_comment,
     assign_ticket,
     change_ticket_status,
+    record_ticket_edit,
+    snapshot_ticket,
 )
 from apps.tickets.tasks import export_tickets_report
+from apps.tickets.validators import MAX_FILES_PER_TICKET, safe_original_name
 
 from .permissions import (
     IsAgentOrManager,
@@ -54,6 +58,7 @@ from .serializers import (
 logger = logging.getLogger(__name__)
 
 XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+SLA_MAX_HOURS = 24 * 366
 EXPORT_STATES = {
     "PENDING": "pending",
     "RECEIVED": "pending",
@@ -101,7 +106,10 @@ class TicketViewSet(viewsets.ModelViewSet):
         qs = Ticket.objects.select_related("created_by", "assignee", "category")
         user = self.request.user
         is_customer = (
-            isinstance(user, User) and user.is_authenticated and user.role == User.Role.CUSTOMER
+            isinstance(user, User)
+            and user.is_authenticated
+            and user.role == User.Role.CUSTOMER
+            and not user.is_superuser
         )
         if is_customer:
             qs = qs.filter(created_by=cast(User, user))
@@ -118,9 +126,34 @@ class TicketViewSet(viewsets.ModelViewSet):
         serializer.save(created_by=self.request.user)
 
     def perform_update(self, serializer: BaseSerializer) -> None:
-        if serializer.instance and serializer.instance.status == Ticket.Status.CLOSED:
-            raise TicketClosedError("Ticket đã đóng, không thể chỉnh sửa.")
-        serializer.save()
+        instance = cast(Ticket, serializer.instance)
+        with transaction.atomic():
+            locked = (
+                Ticket.objects.select_for_update().select_related("category").get(pk=instance.pk)
+            )
+            if locked.status == Ticket.Status.CLOSED:
+                raise TicketClosedError("Ticket đã đóng, không thể chỉnh sửa.")
+            before = snapshot_ticket(locked)
+            validated = cast(dict, serializer.validated_data)
+            for field, value in validated.items():
+                setattr(locked, field, value)
+            if validated:
+                locked.save(update_fields=[*validated.keys(), "updated_at"])
+            cast(Any, locked).comment_count = getattr(instance, "comment_count", 0)
+            serializer.instance = locked
+            record_ticket_edit(ticket=locked, before=before, actor=cast(User, self.request.user))
+
+    def destroy(self, request: Request, *args, **kwargs) -> Response:
+        instance = self.get_object()
+        with transaction.atomic():
+            locked = Ticket.objects.select_for_update().get(pk=instance.pk)
+            if locked.status == Ticket.Status.CLOSED:
+                return Response(
+                    {"detail": "Ticket đã đóng, không thể xóa.", "code": "ticket_closed"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            self.perform_destroy(locked)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["post"], permission_classes=[IsManager])
     def assign(self, request: Request, pk=None) -> Response:
@@ -132,6 +165,7 @@ class TicketViewSet(viewsets.ModelViewSet):
             User,
             pk=payload.validated_data["target_agent_id"],
             role=User.Role.AGENT,
+            is_active=True,
         )
         try:
             ticket = assign_ticket(ticket=ticket, agent=agent, actor=actor)
@@ -187,7 +221,7 @@ class TicketViewSet(viewsets.ModelViewSet):
         user = cast(User, request.user)
         if request.method == "GET":
             qs = ticket.comments.select_related("author").order_by("created_at")
-            if user.role == User.Role.CUSTOMER:
+            if user.role == User.Role.CUSTOMER and not user.is_superuser:
                 qs = qs.filter(is_internal=False)
             return Response(CommentSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
@@ -233,12 +267,32 @@ class TicketViewSet(viewsets.ModelViewSet):
         serializer = AttachmentSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         uploaded_file = serializer.validated_data["file"]
-        attachment = serializer.save(
-            ticket=ticket,
-            uploaded_by=request.user,
-            original_name=uploaded_file.name,
-            size=uploaded_file.size,
-        )
+        with transaction.atomic():
+            locked = Ticket.objects.select_for_update().get(pk=ticket.pk)
+            if locked.status == Ticket.Status.CLOSED:
+                return Response(
+                    {
+                        "detail": "Ticket đã đóng, không thể tải tệp đính kèm.",
+                        "code": "ticket_closed",
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if locked.attachments.count() >= MAX_FILES_PER_TICKET:
+                return Response(
+                    {
+                        "detail": (
+                            f"Mỗi ticket chỉ được đính kèm tối đa {MAX_FILES_PER_TICKET} tệp."
+                        ),
+                        "code": "max_attachments_exceeded",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            attachment = serializer.save(
+                ticket=locked,
+                uploaded_by=request.user,
+                original_name=safe_original_name(uploaded_file.name),
+                size=uploaded_file.size,
+            )
         return Response(
             AttachmentSerializer(attachment, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
@@ -269,9 +323,29 @@ class AttachmentViewSet(
     def get_queryset(self):
         qs = Attachment.objects.select_related("ticket", "uploaded_by")
         user = self.request.user
-        if isinstance(user, User) and user.is_authenticated and user.role == User.Role.CUSTOMER:
+        if (
+            isinstance(user, User)
+            and user.is_authenticated
+            and user.role == User.Role.CUSTOMER
+            and not user.is_superuser
+        ):
             qs = qs.filter(ticket__created_by=user)
         return qs
+
+    def destroy(self, request: Request, *args, **kwargs) -> Response:
+        instance = self.get_object()
+        with transaction.atomic():
+            locked = Ticket.objects.select_for_update().get(pk=instance.ticket_id)
+            if locked.status == Ticket.Status.CLOSED:
+                return Response(
+                    {
+                        "detail": "Ticket đã đóng, không thể xóa tệp đính kèm.",
+                        "code": "ticket_closed",
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            self.perform_destroy(instance)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class DashboardSummaryAPIView(APIView):
@@ -293,9 +367,9 @@ class DashboardSlaOverdueAPIView(generics.ListAPIView):
 
     def get_queryset(self):
         hours_str = str(self.request.GET.get("hours", "24"))
-        hours = (
-            int(hours_str) if hours_str.isdigit() and int(hours_str) > 0 else selectors.SLA_HOURS
-        )
+        hours = selectors.SLA_HOURS
+        if hours_str.isascii() and hours_str.isdigit() and 0 < int(hours_str) <= SLA_MAX_HOURS:
+            hours = int(hours_str)
         comment_count = (
             Comment.objects.filter(ticket=OuterRef("pk"))
             .order_by()
@@ -375,10 +449,13 @@ class ReportExportStatusAPIView(APIView):
         state = EXPORT_STATES.get(result.state, "failure")
         data = {"task_id": str(task_id), "status": state, "rows": None, "download_url": None}
         if state == "success":
-            data["rows"] = result.result["rows"]
-            data["download_url"] = request.build_absolute_uri(
-                f"/api/v1/reports/export/{task_id}/download/"
-            )
+            if isinstance(result.result, dict) and "rows" in result.result:
+                data["rows"] = result.result["rows"]
+                data["download_url"] = request.build_absolute_uri(
+                    f"/api/v1/reports/export/{task_id}/download/"
+                )
+            else:
+                data["status"] = "failure"
         return Response(data, status=status.HTTP_200_OK)
 
 
@@ -390,9 +467,11 @@ class ReportExportDownloadAPIView(APIView):
     @extend_schema(responses={(200, XLSX_CONTENT_TYPE): bytes})
     def get(self, request: Request, task_id: UUID) -> FileResponse:
         result = _owned_export(request, task_id)
-        if result.state != "SUCCESS":
+        if result.state != "SUCCESS" or not isinstance(result.result, dict):
             raise Http404
-        name = result.result["file"]
+        name = result.result.get("file")
+        if not isinstance(name, str) or not name:
+            raise Http404
         path = reports.report_path(name)
         if not path.is_file():
             raise Http404
