@@ -2,7 +2,7 @@
 
 TicketDesk là một ứng dụng web giúp nhân viên trong công ty gửi yêu cầu hỗ trợ IT (máy hỏng, mất mạng, cần cấp quyền...) và giúp bộ phận IT theo dõi, phân công, xử lý các yêu cầu đó ở một nơi, thay cho email và tin nhắn rời rạc.
 
-**Bản đang chạy:** https://<tên-miền> (cập nhật sau khi deploy tuần 11)
+**Bản đang chạy:** https://ticketdesk-long.duckdns.org
 
 [![CI](https://github.com/MaiQuoclong/ticketdesk/actions/workflows/ci.yml/badge.svg)](https://github.com/MaiQuoclong/ticketdesk/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)
@@ -46,8 +46,8 @@ Dự án cá nhân trong chương trình thực tập Full-stack Python/Django t
 
 | | |
 |---|---|
-| Kiểm thử tự động | 445 test, tất cả đều đạt |
-| Độ phủ mã (coverage) | 98% |
+| Kiểm thử tự động | 473 test, tất cả đều đạt |
+| Độ phủ mã (coverage) | 97% |
 | REST API | 32 thao tác trên 21 đường dẫn (`/api/v1/`) |
 | Dữ liệu thử hiệu năng | 10.004 ticket, 15.020 bình luận; trang danh sách chạy 7 truy vấn mỗi lần tải, không tăng theo số ticket |
 | Kiểm tra chất lượng | Ruff (lint + format) và mypy chạy trước mỗi commit; GitHub Actions chạy lint + test với PostgreSQL cho mọi pull request |
