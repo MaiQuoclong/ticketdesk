@@ -110,6 +110,11 @@ class CommentAdmin(UserChoicesMixin, ModelAdmin):
             return super(UserChoicesMixin, self).formfield_for_foreignkey(
                 db_field, request, **kwargs
             )
+        if db_field.name == "ticket" and not request.user.is_superuser:
+            kwargs["queryset"] = Ticket.objects.exclude(status=Ticket.Status.CLOSED)
+            return super(UserChoicesMixin, self).formfield_for_foreignkey(
+                db_field, request, **kwargs
+            )
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def has_change_permission(self, request, obj=None) -> bool:

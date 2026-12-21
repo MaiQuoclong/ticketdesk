@@ -70,4 +70,4 @@ Script hỏi xác nhận (gõ `khoi phuc`), dừng web/worker/beat, khôi phục
 | Ngày | Môi trường | Các bước | Kết quả |
 |---|---|---|---|
 | 08/12/2026 | Máy dev (compose + `docker-compose.prod.yml`) | Tạo dữ liệu mẫu → backup → xoá toàn bộ ticket, sửa tệp đính kèm → restore | Dữ liệu và tệp trở lại như cũ, 19 giây |
-| — | Production | Chưa diễn tập | — |
+| 21/12/2026 | Production (VPS CloudFly, https://ticketdesk-long.duckdns.org) | Tạo 3 ticket → `backup.sh` → xóa sạch về 0 ticket → `restore.sh` | Đủ lại 3 ticket và media, 37 giây |
