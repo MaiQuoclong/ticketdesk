@@ -86,6 +86,11 @@ def test_check_redis_pings_configured_url(monkeypatch, settings):
 
 
 @pytest.mark.django_db
+def test_healthz_allows_head(client, redis_ok):
+    assert client.head("/healthz/").status_code == 200
+
+
+@pytest.mark.django_db
 def test_healthz_rejects_post(client, redis_ok):
     assert client.post("/healthz/").status_code == 405
 
