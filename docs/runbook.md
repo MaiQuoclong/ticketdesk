@@ -6,8 +6,8 @@ Dùng khi deploy, rollback, xem log và xử lý sự cố trên production. Cá
 
 | Mục | Giá trị |
 |---|---|
-| Địa chỉ | https://<tên-miền> (kiểm tra sống: `/healthz/`) |
-| Server | VPS Ubuntu 24.04, user `deploy`, đăng nhập bằng SSH key |
+| Địa chỉ | https://ticketdesk-long.duckdns.org (kiểm tra sống: `/healthz/`) |
+| Server | VPS Ubuntu 26.04 LTS, user `deploy`, đăng nhập bằng SSH key |
 | Thư mục | `/srv/ticketdesk` (compose, `.env`, `scripts/`), `/srv/backup` (bản sao lưu) |
 | Image | `ghcr.io/maiquoclong/ticketdesk:sha-<7 ký tự commit>` |
 | Secret | `.env` trên VPS (chmod 600), secret `SSH_*` trong GitHub Actions secrets; không có trong repo |

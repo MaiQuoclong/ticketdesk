@@ -110,7 +110,7 @@ curl -I https://<tên-miền>/healthz/
 
 1. Trên máy cá nhân tạo khoá riêng cho CI: `ssh-keygen -t ed25519 -f ~/.ssh/ticketdesk_ci -N ""`, thêm nội dung `ticketdesk_ci.pub` vào `/home/deploy/.ssh/authorized_keys` trên VPS.
 2. GitHub → Settings → Secrets and variables → Actions → New repository secret, thêm 3 secret: `SSH_HOST` (IP hoặc tên miền), `SSH_USER` (`deploy`), `SSH_KEY` (toàn bộ nội dung file `ticketdesk_ci`).
-3. Thêm secret thứ tư `SSH_KNOWN_HOSTS` để CI chỉ tin đúng khoá của VPS: trên máy cá nhân chạy `ssh-keyscan -H <IP>`, so dấu vân tay với `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` trên VPS, khớp thì dán toàn bộ output vào secret. Thiếu secret này job vẫn chạy nhưng in cảnh báo và tin khoá lấy được lúc chạy.
+3. Thêm secret thứ tư bắt buộc `SSH_KNOWN_HOSTS` để CI chỉ tin đúng khoá của VPS: trên máy cá nhân chạy `ssh-keyscan -H <IP>`, so dấu vân tay với `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` trên VPS, khớp thì dán toàn bộ output vào secret. Thiếu một trong bốn secret này job deploy sẽ bỏ qua kèm cảnh báo.
 4. Merge một PR vào `main`: job `deploy` chạy sau `docker`, chép file compose + `scripts/` lên VPS rồi gọi `deploy.sh sha-<7 ký tự commit>`.
 
 Trước khi migration, `deploy.sh` tự chạy `backup.sh` nếu đã có bản đang chạy (tắt bằng `BACKUP_BEFORE_MIGRATE=0`). Job không huỷ một lần deploy đang chạy; chưa có secret thì bỏ qua kèm cảnh báo, không làm đỏ pipeline.
