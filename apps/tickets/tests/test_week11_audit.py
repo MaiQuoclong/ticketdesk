@@ -459,3 +459,19 @@ def test_webhook_blocks_private_ip_and_localhost_when_debug_false(settings):
             tasks.send_webhook("ticket.status_changed", str(ticket.pk), bad_url, "new", "closed")
             == 0
         )
+
+
+def test_admin_manager_cannot_add_comment_to_closed_ticket(client):
+    manager = ManagerFactory(is_staff=True)
+    closed_ticket = TicketFactory(status=Ticket.Status.CLOSED)
+    client.force_login(manager)
+    resp = client.post(
+        "/admin/tickets/comment/add/",
+        {
+            "ticket": str(closed_ticket.pk),
+            "author": str(manager.pk),
+            "content": "Bình luận lén vào ticket đã đóng",
+        },
+    )
+    assert resp.status_code == 200
+    assert not Comment.objects.filter(ticket=closed_ticket).exists()

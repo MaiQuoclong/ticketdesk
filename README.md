@@ -46,14 +46,14 @@ Dự án cá nhân trong chương trình thực tập Full-stack Python/Django t
 
 | | |
 |---|---|
-| Kiểm thử tự động | 473 test, tất cả đều đạt |
+| Kiểm thử tự động | 474 test, tất cả đều đạt |
 | Độ phủ mã (coverage) | 97% |
 | REST API | 32 thao tác trên 21 đường dẫn (`/api/v1/`) |
 | Dữ liệu thử hiệu năng | 10.004 ticket, 15.020 bình luận; trang danh sách chạy 7 truy vấn mỗi lần tải, không tăng theo số ticket |
 | Kiểm tra chất lượng | Ruff (lint + format) và mypy chạy trước mỗi commit; GitHub Actions chạy lint + test với PostgreSQL cho mọi pull request |
 | Đóng gói | Docker image khoảng 369 MB, tự đẩy lên GitHub Container Registry khi test đạt |
-| Bảo mật đăng nhập | API giới hạn 5 lần đăng nhập mỗi phút cho mỗi IP; form web sai 5 lần thì khoá 5 phút |
-| Kiểm tra tệp đính kèm | Chỉ nhận png, jpg, pdf, docx tối đa 5 MB và kiểm tra cả nội dung đầu tệp, đổi đuôi tệp khác thành .png sẽ bị từ chối |
+| Bảo mật đăng nhập | API giới hạn 5 lần đăng nhập mỗi phút cho mỗi IP; form web và trang quản trị khoá 5 phút theo cả IP và tên đăng nhập sau 5 lần sai |
+| Kiểm tra tệp đính kèm | Chỉ nhận png, jpg, pdf, docx tối đa 5 MB, giới hạn 5 tệp mỗi ticket, kiểm tra chữ ký đầu tệp và cấu trúc ZIP của `.docx` |
 
 ---
 
