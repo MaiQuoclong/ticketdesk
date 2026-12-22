@@ -26,7 +26,7 @@ Người dùng ──HTTPS 443──> Nginx (host, Let's Encrypt)
 
 ## 2. Chuẩn bị VPS (một lần)
 
-VPS Ubuntu 24.04, tối thiểu 1 vCPU / 2 GB RAM. Đăng nhập lần đầu bằng root:
+VPS Ubuntu 24.04/26.04 LTS, tối thiểu 1 vCPU / 2 GB RAM. Đăng nhập lần đầu bằng root:
 
 ```bash
 adduser deploy
@@ -110,7 +110,7 @@ curl -I https://<tên-miền>/healthz/
 
 1. Trên máy cá nhân tạo khoá riêng cho CI: `ssh-keygen -t ed25519 -f ~/.ssh/ticketdesk_ci -N ""`, thêm nội dung `ticketdesk_ci.pub` vào `/home/deploy/.ssh/authorized_keys` trên VPS.
 2. GitHub → Settings → Secrets and variables → Actions → New repository secret, thêm 3 secret: `SSH_HOST` (IP hoặc tên miền), `SSH_USER` (`deploy`), `SSH_KEY` (toàn bộ nội dung file `ticketdesk_ci`).
-3. Thêm secret thứ tư bắt buộc `SSH_KNOWN_HOSTS` để CI chỉ tin đúng khoá của VPS: trên máy cá nhân chạy `ssh-keyscan -H <IP>`, so dấu vân tay với `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` trên VPS, khớp thì dán toàn bộ output vào secret. Thiếu một trong bốn secret này job deploy sẽ bỏ qua kèm cảnh báo.
+3. Thêm secret thứ tư bắt buộc `SSH_KNOWN_HOSTS` để CI chỉ tin đúng khoá của VPS: trên máy cá nhân chạy `ssh-keyscan -H <IP>`, so dấu vân tay với `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` trên VPS, khớp thì dán toàn bộ output vào secret. Thiếu `SSH_HOST`/`SSH_USER`/`SSH_KEY` thì job deploy bỏ qua kèm cảnh báo; đã có ba secret đó nhưng thiếu `SSH_KNOWN_HOSTS` thì job thất bại (`exit 1`) để chống giả mạo máy chủ SSH.
 4. Merge một PR vào `main`: job `deploy` chạy sau `docker`, chép file compose + `scripts/` lên VPS rồi gọi `deploy.sh sha-<7 ký tự commit>`.
 
 Trước khi migration, `deploy.sh` tự chạy `backup.sh` nếu đã có bản đang chạy (tắt bằng `BACKUP_BEFORE_MIGRATE=0`). Job không huỷ một lần deploy đang chạy; chưa có secret thì bỏ qua kèm cảnh báo, không làm đỏ pipeline.
@@ -149,9 +149,15 @@ Khôi phục và diễn tập: xem [runbook.md](runbook.md#5-sao-lưu-và-khôi-
 | Media không công khai | `curl -I https://<tên-miền>/media/attachments/` trả 404 |
 | Giới hạn đăng nhập | Gọi `POST /api/v1/auth/login/` sai 6 lần trong 1 phút, lần thứ 6 trả 429; form đăng nhập web sai 5 lần thì bị khoá 5 phút |
 
-## 9. Đã thử trên máy
+## 9. Kết quả kiểm chứng trên máy và production
 
-- `docker compose -f docker-compose.yml -f docker-compose.prod.yml config`: db, redis, mailpit không còn cổng; web chỉ `127.0.0.1:8000`.
-- `deploy.sh` với image build tại máy: migration, khởi động, health check OK; `.env` cập nhật `APP_IMAGE`, `SENTRY_RELEASE`.
-- Diễn tập: tạo dữ liệu mẫu → `backup.sh` → xoá toàn bộ ticket và sửa tệp đính kèm → `restore.sh` → dữ liệu và tệp trở về như cũ, 19 giây.
-- `shellcheck` sạch cho 3 script; `actionlint` sạch cho `ci.yml`; `check --deploy` với settings prod sạch.
+- **Trên máy dev (staging bằng `docker-compose.prod.yml`):**
+  - `docker compose -f docker-compose.yml -f docker-compose.prod.yml config`: db, redis, mailpit không còn cổng công khai; web chỉ `127.0.0.1:8000`.
+  - Diễn tập khôi phục trên thư mục tạm: dữ liệu và tệp trở về như cũ trong 19 giây.
+  - `shellcheck` sạch cho 3 script; `actionlint` sạch cho `ci.yml`; `check --deploy` với settings prod sạch.
+- **Trên VPS production (21/12/2026 — CloudFly Standard, Ubuntu 26.04.1 LTS, https://ticketdesk-long.duckdns.org):**
+  - Đã bật user `deploy`, khoá SSH Ed25519, `PermitRootLogin no`, `PasswordAuthentication no`, UFW chỉ mở `22/80/443`, `ss -tlnp` không mở `5432`/`6379`.
+  - Certbot cấp chứng chỉ ECDSA Let's Encrypt (hạn 89 ngày tới 21/03/2027); `manage.py check --deploy` đạt `no issues (1 silenced)`.
+  - GitHub Actions tự deploy thành công ngay lần đầu qua PR #21/#22 (commit `d9dc093`, 4/4 job xanh: Lint 21s, Test PostgreSQL 57s, GHCR 59s, Deploy lên VPS 1m42s).
+  - Sentry (`TICKETDESK-1`, release `sha-d9dc093`) và UptimeRobot (`Up 100%`, `HEAD/GET /healthz/` trả `200 OK`) hoạt động ổn định; thử đăng nhập sai API lần 6 trả `429`.
+  - Diễn tập thực tế: tạo 3 ticket → `backup.sh` → xóa sạch về 0 → `restore.sh` → trở lại đủ 3 ticket trong **37 giây**; đã kéo bản sao lưu ngoài VPS về máy cá nhân.
