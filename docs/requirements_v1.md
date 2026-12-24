@@ -34,7 +34,7 @@
   - Tích hợp tổng đài thoại (VoIP)
 
 ### 1.3 Yêu cầu phi chức năng (Non-Functional Requirements)
-- **Bảo mật:** Mật khẩu băm एक chiều; khách hàng tuyệt đối không xem được ticket hoặc ghi chú nội bộ của người khác; kiểm soát định dạng và dung lượng tệp tải lên (tối đa 5MB); HTTPS bắt buộc trên môi trường production.
+- **Bảo mật:** Mật khẩu băm một chiều; khách hàng tuyệt đối không xem được ticket hoặc ghi chú nội bộ của người khác; kiểm soát định dạng và dung lượng tệp tải lên (tối đa 5MB); HTTPS bắt buộc trên môi trường production.
 - **Hiệu năng:** 95% request danh sách ticket (20 ticket/trang) phản hồi dưới 500ms với quy mô 10.000 ticket; các tác vụ gửi email và xuất Excel đẩy vào hàng đợi Celery để không chặn phản hồi HTTP.
 - **Vận hành:** Sao lưu cơ sở dữ liệu PostgreSQL tự động hằng ngày, thời gian khôi phục (RTO) dưới 1 giờ.
 

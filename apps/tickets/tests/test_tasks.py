@@ -283,8 +283,8 @@ def test_sla_reminder_runs_again_next_day():
     _make_old()
     assert tasks.remind_overdue_tickets.run() == 1
 
-    tomorrow = timezone.now() + timedelta(days=1)
-    with mock.patch("apps.tickets.tasks.timezone.localdate", return_value=tomorrow.date()):
+    tomorrow = timezone.localdate() + timedelta(days=1)
+    with mock.patch("apps.tickets.tasks.timezone.localdate", return_value=tomorrow):
         assert tasks.remind_overdue_tickets.run() == 1
 
     assert len(mail.outbox) == 2
